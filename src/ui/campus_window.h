@@ -1,0 +1,76 @@
+// 备忘：校园网窗口只做界面与线程调度，所有网络/密码逻辑都在 services/campus 与 core/dpapi。
+#pragma once
+
+#include "services/campus.h"
+
+#include <QFutureWatcher>
+#include <QJsonObject>
+#include <QWidget>
+
+class Config;
+class QCheckBox;
+class QComboBox;
+class QFrame;
+class QGridLayout;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
+
+class CampusWindow : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit CampusWindow(Config* config, QWidget* parent = nullptr);
+
+private:
+    QFrame* makeCard(const QString& title, QGridLayout** gridOut);
+    void addRow(QGridLayout* grid, int row, const QString& label, QWidget* widget,
+                const QString& note = {});
+    void buildUi();
+    void reload();
+    void loadPortal(const campus::Portal& portal);
+    bool save(bool silent);
+    void setBusy(bool busy);
+    void refreshStatus();
+    void connectNow();
+    void testNetwork();
+    void openLog();
+    void clearLog();
+    void addPortal();
+    void editPortal();
+    void deletePortal();
+    void toggleStorage();
+    void onPortalChanged(int index);
+    void onAutoToggled(bool checked);
+    void onStartupToggled(bool checked);
+
+    Config* m_config = nullptr;
+    QComboBox* m_portalCombo = nullptr;
+    QLineEdit* m_nameEdit = nullptr;
+    QLineEdit* m_baseEdit = nullptr;
+    QLineEdit* m_accountEdit = nullptr;
+    QLineEdit* m_passwordEdit = nullptr;
+    QLineEdit* m_ssidEdit = nullptr;
+    QPushButton* m_storageButton = nullptr;
+    QPushButton* m_saveButton = nullptr;
+    QPushButton* m_connectButton = nullptr;
+    QPushButton* m_testButton = nullptr;
+    QCheckBox* m_autoCheck = nullptr;
+    QCheckBox* m_startupCheck = nullptr;
+    QLabel* m_wifiLabel = nullptr;
+    QLabel* m_authLabel = nullptr;
+    QLabel* m_lastLabel = nullptr;
+    QLabel* m_noteLabel = nullptr;
+    QLabel* m_statusLabel = nullptr;
+    QLabel* m_autoNote = nullptr;
+    QPlainTextEdit* m_logView = nullptr;
+    bool m_loading = false;
+    bool m_busy = false;
+    bool m_encrypt = false;
+    QString m_pendingPortalId;
+
+    QFutureWatcher<campus::LoginResult>* m_connectWatcher = nullptr;
+    QFutureWatcher<QJsonObject>* m_testWatcher = nullptr;
+    QFutureWatcher<QJsonObject>* m_refreshWatcher = nullptr;
+};

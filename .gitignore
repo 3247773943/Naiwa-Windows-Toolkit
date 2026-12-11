@@ -1,0 +1,26 @@
+build/
+build-*/
+out/
+dist/
+release/
+captures/
+userdata/
+tmp/
+logs/
+data/
+*.user
+.vs/
+.vscode/
+*.zip
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.log
+CMakeUserPresets.json
+
+# GitHub 仓库只放源码与构建/测试脚本，不放工程文档和临时文件
+docs/
+installer/使用说明.txt
+启动加速球.bat
+tmp-gh-auth*.png
