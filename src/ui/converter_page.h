@@ -18,6 +18,7 @@ class QDragLeaveEvent;
 class QDragMoveEvent;
 class QDropEvent;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QSlider;
 class QSpinBox;
@@ -111,11 +112,15 @@ private:
     QStringList targetCandidates() const;
     void onTargetChanged();
     void applyTargetSettings(const QString& target);
+    void refreshPresets();
+    void applyPreset(const QString& id);
+    void refreshNamePreview();
 
     void startBatch();
     void launchNext();
     void finishJob();
-    convert::ConversionJob buildJobForItem(const Item& item, const QString& target) const;
+    convert::ConversionJob buildJobForItem(const Item& item, const QString& target,
+                                           int index, int total) const;
     QVector<convert::ConversionJob> buildJobs(const QString& target);
 
     void removeItem(const QString& id);
@@ -153,6 +158,10 @@ private:
     QWidget* m_settingsPanel = nullptr;
     QComboBox* m_targetCombo = nullptr;
     QLabel* m_targetHint = nullptr;
+    QWidget* m_presetRow = nullptr;
+    QComboBox* m_presetCombo = nullptr;
+    QLabel* m_presetExample = nullptr;
+    QString m_presetCategoryKey;
     QLabel* m_participationLabel = nullptr;
     QWidget* m_imageGroup = nullptr;
     QWidget* m_videoGroup = nullptr;
@@ -184,6 +193,9 @@ private:
     QLabel* m_sendToHint = nullptr;
     QLabel* m_statusLabel = nullptr;
     QPushButton* m_startButton = nullptr;
+    QWidget* m_nameTemplateRow = nullptr;
+    QLineEdit* m_nameTemplateEdit = nullptr;
+    QLabel* m_namePreview = nullptr;
     QLabel* m_lastResultLabel = nullptr;
     QPushButton* m_viewLastButton = nullptr;
 

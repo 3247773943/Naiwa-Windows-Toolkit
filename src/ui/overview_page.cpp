@@ -3,6 +3,8 @@
 #include <QHBoxLayout>
 #include "ui/overview_page.h"
 
+#include "ui/page_header.h"
+
 #include "core/config.h"
 #include "core/meminfo.h"
 #include "core/theme.h"
@@ -66,23 +68,17 @@ OverviewPage::OverviewPage(Config* config, QWidget* parent)
 
     auto* content = new QWidget(scroll);
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(32, 28, 32, 32);
-    layout->setSpacing(18);
+    layout->setContentsMargins(theme::PAGE_MARGIN, theme::PAGE_MARGIN_TOP,
+                               theme::PAGE_MARGIN, theme::PAGE_MARGIN_BOTTOM);
+    layout->setSpacing(theme::SECTION_GAP);
 
-    auto* header = new QHBoxLayout;
-    auto* headerText = new QVBoxLayout;
-    headerText->setSpacing(4);
-    headerText->addWidget(makeLabel(QStringLiteral("总览"), QStringLiteral("PageTitle"), content));
-    headerText->addWidget(makeLabel(QStringLiteral("功能、状态和下一步，都在这里。"),
-                                    QStringLiteral("PageSub"), content));
-    header->addLayout(headerText);
-    header->addStretch();
-
+    auto* header = new PageHeader(QStringLiteral("总览"),
+                                  QStringLiteral("功能、状态和下一步，都在这里。"), QString(), content);
     auto* refresh = new QPushButton(QStringLiteral("刷新"), content);
     refresh->setObjectName(QStringLiteral("Ghost"));
     connect(refresh, &QPushButton::clicked, this, &OverviewPage::reload);
-    header->addWidget(refresh);
-    layout->addLayout(header);
+    header->actions()->addWidget(refresh);
+    layout->addWidget(header);
 
     auto* hero = new QFrame(content);
     hero->setObjectName(QStringLiteral("Hero"));

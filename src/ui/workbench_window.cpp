@@ -1,6 +1,7 @@
 // 备忘：工作台壳只做导航、托盘和页面路由；业务尽量下沉到模块页，避免主窗口越来越胖。
 #include "ui/workbench_window.h"
 
+#include "core/campus_watch.h"
 #include "core/clip_hotkey.h"
 #include "core/clip_import.h"
 #include "core/clip_store.h"
@@ -51,6 +52,7 @@
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
+#include <QTime>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -157,10 +159,35 @@ WorkbenchWindow::WorkbenchWindow(Config* config, QWidget* parent)
 
     theme::setMode(m_config->getString(QStringLiteral("workbench.theme"), QStringLiteral("dark")));
     buildUi();
+    m_campusWatch = new CampusWatch(m_config, this);
     buildTray();
     wirePages();
     applyClipboardSettings();
     showDefaultPage();
+
+    // 备忘：自动重连的状态只落在校园网页那一行，不弹窗、不抢焦点。
+    const auto noteReconnect = [this](const QString& result) {
+        if (m_campusPage != nullptr) {
+            m_campusPage->setReconnectStatus(QStringLiteral("最近一次自动重连：%1 · %2")
+                                                 .arg(QTime::currentTime().toString(QStringLiteral("HH:mm")), result));
+        }
+    };
+    connect(m_campusWatch, &CampusWatch::reconnected, this,
+            [this, noteReconnect](const campus::LoginResult& result) {
+                noteReconnect(QStringLiteral("成功（%1）").arg(result.message));
+                if (m_tray != nullptr) {
+                    m_tray->showMessage(QStringLiteral("校园网已自动重连"), result.message,
+                                        QSystemTrayIcon::Information, 4000);
+                }
+                if (m_campusPage != nullptr) m_campusPage->refreshStatus();
+            });
+    connect(m_campusWatch, &CampusWatch::gaveUp, this, [this, noteReconnect](const QString& reason) {
+        noteReconnect(QStringLiteral("暂停：%1").arg(reason));
+        if (m_tray != nullptr) {
+            m_tray->showMessage(QStringLiteral("校园网自动重连暂停"), reason,
+                                QSystemTrayIcon::Warning, 6000);
+        }
+    });
 
     auto* themeTimer = new QTimer(this);
     themeTimer->setInterval(5 * 60 * 1000);
@@ -201,14 +228,26 @@ WorkbenchWindow::WorkbenchWindow(Config* config, QWidget* parent)
                 if (m_campusPage != nullptr) {
                     m_campusPage->refreshStatus();
                 }
+                // 自动登录先跑完，再让自动重连接手，避免两边同时切 WiFi。
+                QTimer::singleShot(10000, this, [this] {
+                    if (m_campusWatch != nullptr) m_campusWatch->start();
+                });
             });
             Config* config = m_config;
             watcher->setFuture(QtConcurrent::run([config] { return campus::runOnce(config, false); }));
+        });
+    } else {
+        QTimer::singleShot(10000, this, [this] {
+            if (m_campusWatch != nullptr) m_campusWatch->start();
         });
     }
 }
 
 WorkbenchWindow::~WorkbenchWindow() {
+    if (m_campusWatch != nullptr) {
+        m_campusWatch->stop();
+        m_campusWatch = nullptr;
+    }
     if (m_ball != nullptr) {
         m_ball->savePosition();
         delete m_ball;
@@ -408,6 +447,7 @@ void WorkbenchWindow::ensureUi() {
     applyClipboardSettings();
     m_ballPage->setBallVisible(ballVisible());
     showDefaultPage();
+    if (m_campusWatch != nullptr) m_campusWatch->start();
 }
 
 void WorkbenchWindow::destroyUi() {
@@ -417,6 +457,7 @@ void WorkbenchWindow::destroyUi() {
     if (m_projectorPage != nullptr) {
         m_projectorPage->shutdown();
     }
+    if (m_campusWatch != nullptr) m_campusWatch->stop();
     QWidget* root = takeCentralWidget();
     delete root;
     m_background = nullptr;
@@ -515,6 +556,19 @@ void WorkbenchWindow::wirePages() {
                 dialog->raise();
                 dialog->activateWindow();
             });
+
+    connect(m_campusPage, &CampusPage::reconnectToggled, this, [this](bool enabled) {
+        if (m_campusWatch == nullptr) return;
+        if (enabled) {
+            m_campusWatch->reloadFromConfig();
+            m_campusWatch->start();
+        } else {
+            m_campusWatch->stop();
+        }
+    });
+    connect(m_campusPage, &CampusPage::manualConnectStarted, this, [this] {
+        if (m_campusWatch != nullptr) m_campusWatch->pauseFor(60);
+    });
 }
 
 void WorkbenchWindow::applyTheme() {
@@ -1242,6 +1296,7 @@ void WorkbenchWindow::closeEvent(QCloseEvent* event) {
     const QString action = m_config->getString(QStringLiteral("workbench.close_action"),
                                                QStringLiteral("destroy_ui"));
     if (action == QStringLiteral("quit") || m_tray == nullptr) {
+        if (m_campusWatch != nullptr) m_campusWatch->stop();
         m_config->save();
         event->accept();
         qApp->quit();

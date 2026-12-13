@@ -30,6 +30,7 @@ class BackgroundWidget;
 class CleanWindow;
 class CursorPage;
 class CampusPage;
+class CampusWatch;
 class ConverterPage;
 class FloatingBall;
 class OverviewPage;
@@ -119,6 +120,7 @@ private:
     CleanWindow* m_cleanPage = nullptr;
     CursorPage* m_cursorPage = nullptr;
     CampusPage* m_campusPage = nullptr;
+    CampusWatch* m_campusWatch = nullptr;
     ProjectorPage* m_projectorPage = nullptr;
     ConverterPage* m_converterPage = nullptr;
     ClipStore* m_clipStore = nullptr;

@@ -4,6 +4,7 @@
 #include "services/clip_listener.h"
 #include "core/theme.h"
 #include "ui/clip_actions.h"
+#include "ui/page_header.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -97,15 +98,10 @@ void ClipWindow::buildUi()
                              theme::PAGE_MARGIN, theme::PAGE_MARGIN_BOTTOM);
     root->setSpacing(theme::SECTION_GAP);
 
-    auto* title = new QLabel(L("剪贴板历史"), this);
-    title->setStyleSheet(theme::titleStyle());
-    root->addWidget(title);
-
-    auto* subtitle = new QLabel(
-        L("只存在本机、绝不联网；敏感内容默认只给遮罩，查看原文或复制要再确认一次。"), this);
-    subtitle->setStyleSheet(theme::subtitleStyle());
-    subtitle->setWordWrap(true);
-    root->addWidget(subtitle);
+    root->addWidget(new PageHeader(
+        L("剪贴板历史"),
+        L("只存在本机、绝不联网；敏感内容默认只给遮罩，查看原文或复制要再确认一次。"),
+        QString(), this));
 
     auto* toolbar = new QHBoxLayout();
     toolbar->setSpacing(8);

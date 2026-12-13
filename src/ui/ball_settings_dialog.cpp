@@ -1,6 +1,8 @@
 // 备忘：这是加速球自己的设置，不是工作台设置。右键球点「加速球设置」就开这里。
 #include "ui/ball_settings_dialog.h"
 
+#include "ui/page_header.h"
+
 #include "core/config.h"
 #include "core/log.h"
 
@@ -42,12 +44,9 @@ void BallSettingsDialog::buildUi() {
     root->setContentsMargins(22, 20, 22, 18);
     root->setSpacing(14);
 
-    auto* title = new QLabel(QStringLiteral("加速球设置"), this);
-    title->setObjectName(QStringLiteral("PageTitle"));
-    root->addWidget(title);
-    auto* sub = new QLabel(QStringLiteral("皮肤、拖拽、声音和深度加速；工作台设置里管的是另一套。"), this);
-    sub->setObjectName(QStringLiteral("Muted"));
-    root->addWidget(sub);
+    root->addWidget(new PageHeader(QStringLiteral("加速球设置"),
+                                   QStringLiteral("皮肤、拖拽、声音和深度加速；工作台设置里管的是另一套。"),
+                                   QString(), this));
 
     auto* body = new QGroupBox(QStringLiteral("球体与皮肤"), this);
     auto* form = new QFormLayout(body);

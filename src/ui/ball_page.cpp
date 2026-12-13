@@ -2,6 +2,10 @@
 #include <QSignalBlocker>
 #include "ui/ball_page.h"
 
+#include "core/theme.h"
+
+#include "ui/page_header.h"
+
 #include "ui/naiva.h"
 
 #include "core/boost.h"
@@ -37,15 +41,13 @@ BallPage::BallPage(Config* config, QWidget* parent)
 
     auto* content = new QWidget(scroll);
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(32, 28, 32, 32);
-    layout->setSpacing(16);
+    layout->setContentsMargins(theme::PAGE_MARGIN, theme::PAGE_MARGIN_TOP,
+                               theme::PAGE_MARGIN, theme::PAGE_MARGIN_BOTTOM);
+    layout->setSpacing(theme::SECTION_GAP);
 
-    auto* title = new QLabel(QStringLiteral("加速球"), content);
-    title->setObjectName(QStringLiteral("PageTitle"));
-    layout->addWidget(title);
-    auto* sub = new QLabel(QStringLiteral("普通加速先用；深度加速走工作台服务，失败会自动降级。"), content);
-    sub->setObjectName(QStringLiteral("PageSub"));
-    layout->addWidget(sub);
+    layout->addWidget(new PageHeader(QStringLiteral("加速球"),
+                                     QStringLiteral("普通加速先用；深度加速走工作台服务，失败会自动降级。"),
+                                     QString(), content));
 
     auto* hero = new QFrame(content);
     hero->setObjectName(QStringLiteral("Hero"));

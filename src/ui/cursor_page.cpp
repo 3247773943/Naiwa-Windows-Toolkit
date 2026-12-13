@@ -1,6 +1,11 @@
 // 备忘：光标只改当前用户 HKCU，安装前先备份原来的 17 个值。
 #include "ui/cursor_page.h"
 
+#include "ui/page_header.h"
+
+#include "core/theme.h"
+#include "ui/toast.h"
+
 #include "core/config.h"
 #include "core/cursor_theme.h"
 #include "core/cursor_update.h"
@@ -77,15 +82,13 @@ void CursorPage::buildUi() {
 
     auto* content = new QWidget(scroll);
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(32, 28, 32, 32);
-    layout->setSpacing(16);
+    layout->setContentsMargins(theme::PAGE_MARGIN, theme::PAGE_MARGIN_TOP,
+                               theme::PAGE_MARGIN, theme::PAGE_MARGIN_BOTTOM);
+    layout->setSpacing(theme::SECTION_GAP);
 
-    auto* title = new QLabel(QStringLiteral("奶娃鼠标"), content);
-    title->setObjectName(QStringLiteral("PageTitle"));
-    layout->addWidget(title);
-    auto* sub = new QLabel(QStringLiteral("17 个状态一套换掉；只改当前用户，随时可以还原。"), content);
-    sub->setObjectName(QStringLiteral("PageSub"));
-    layout->addWidget(sub);
+    layout->addWidget(new PageHeader(QStringLiteral("奶娃鼠标"),
+                                     QStringLiteral("17 个状态一套换掉；只改当前用户，随时可以还原。"),
+                                     QString(), content));
 
     QVBoxLayout* statusLayout = nullptr;
     auto* statusPanel = makePanel(content, &statusLayout);
@@ -307,6 +310,8 @@ void CursorPage::startWork(Work work, int targetSize) {
         m_config->save();
         refreshStatus();
         emit settingsChanged();
+        Toast::notify(this, work == Work::Restore ? QStringLiteral("已恢复系统光标")
+                                                  : QStringLiteral("奶娃光标已启用"));
     });
     watcher->setFuture(QtConcurrent::run([work, targetSize] {
         CursorWorkResult result;

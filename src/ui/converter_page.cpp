@@ -12,9 +12,12 @@
 #include "services/convert/output_naming.h"
 #include "services/convert/pdf_engine.h"
 #include "services/convert/pdf_render.h"
+#include "services/convert/presets.h"
 #include "services/convert/plugin_manager.h"
 #include "services/convert/plugin_downloader.h"
 #include "services/convert/send_to.h"
+#include "ui/page_header.h"
+#include "ui/toast.h"
 
 #include <QAbstractAnimation>
 #include <QApplication>
@@ -44,6 +47,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -55,6 +59,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -1152,8 +1157,7 @@ private:
             QMessageBox::warning(this, QStringLiteral("安装失败"), error);
             return;
         }
-        QMessageBox::information(this, QStringLiteral("安装完成"),
-                                 QStringLiteral("%1 已经装到软件目录下的 plugins。").arg(info.name));
+        Toast::notify(this, QStringLiteral("%1 已经装到软件目录下的 plugins。").arg(info.name));
         rebuild();
         if (onChanged) onChanged();
         convert::CapabilityScanner::instance()->scanNow();
@@ -1334,29 +1338,9 @@ void ConverterPage::buildUi() {
 }
 
 QWidget* ConverterPage::buildHeader() {
-    const theme::Palette& p = theme::palette();
-    auto* header = new QWidget;
-    auto* layout = new QHBoxLayout(header);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(12);
-    auto* textBox = new QVBoxLayout;
-    textBox->setContentsMargins(0, 0, 0, 0);
-    textBox->setSpacing(4);
-    auto* title = new QLabel(QStringLiteral("文件转换"));
-    title->setStyleSheet(theme::titleStyle());
-    textBox->addWidget(title);
-    auto* subtitle = new QLabel(QStringLiteral("丢进文件，自动识别能转成什么，再选一个目标。转换在本机完成，不上传文件。"));
-    subtitle->setStyleSheet(theme::subtitleStyle());
-    subtitle->setWordWrap(true);
-    textBox->addWidget(subtitle);
-    layout->addLayout(textBox, 1);
-    auto* badge = new QLabel(QStringLiteral("转换"));
-    badge->setAlignment(Qt::AlignCenter);
-    badge->setFixedSize(58, 28);
-    badge->setStyleSheet(QStringLiteral("background:%1;color:%2;border-radius:14px;font-size:11px;font-weight:700;")
-                             .arg(p.accent.name(), p.bg.name()));
-    layout->addWidget(badge, 0, Qt::AlignTop);
-    return header;
+    return new PageHeader(QStringLiteral("文件转换"),
+                          QStringLiteral("丢进文件，自动识别能转成什么，再选一个目标。转换在本机完成，不上传文件。"),
+                          QStringLiteral("转换"));
 }
 
 QWidget* ConverterPage::buildQueuePanel() {
@@ -1450,7 +1434,7 @@ QWidget* ConverterPage::buildSettingsPanel() {
 
     m_targetCombo = new QComboBox;
     m_targetCombo->setMinimumWidth(280);
-    m_targetCombo->setMinimumHeight(36);
+    m_targetCombo->setMinimumHeight(theme::BTN_MIN_HEIGHT);
     m_targetHint = new QLabel(QStringLiteral("自动推荐，可改"));
     m_targetHint->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(p.muted.name()));
     auto* targetRow = new QWidget;
@@ -1464,6 +1448,30 @@ QWidget* ConverterPage::buildSettingsPanel() {
     targetLayout->addWidget(m_targetCombo, 1);
     targetLayout->addWidget(m_targetHint);
     layout->addWidget(targetRow);
+
+    m_presetRow = new QWidget;
+    auto* presetLayout = new QHBoxLayout(m_presetRow);
+    presetLayout->setContentsMargins(0, 0, 0, 0);
+    presetLayout->setSpacing(10);
+    auto* presetLabel = new QLabel(QStringLiteral("预设"));
+    presetLabel->setFixedWidth(84);
+    presetLabel->setStyleSheet(QStringLiteral("color:%1;").arg(p.muted.name()));
+    m_presetCombo = new QComboBox;
+    m_presetCombo->setMinimumWidth(200);
+    m_presetCombo->setMinimumHeight(theme::BTN_HEIGHT_MD);
+    m_presetExample = new QLabel;
+    m_presetExample->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(p.muted.name()));
+    m_presetExample->setWordWrap(false);
+    presetLayout->addWidget(presetLabel);
+    presetLayout->addWidget(m_presetCombo);
+    presetLayout->addWidget(m_presetExample, 1);
+    layout->addWidget(m_presetRow);
+    connect(m_presetCombo, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (m_loading) return;
+        const QString id = m_presetCombo->currentData().toString();
+        if (id.isEmpty()) return;
+        applyPreset(id);
+    });
 
     m_participationLabel = new QLabel(QStringLiteral("先放入文件，这里会自动列出可用的目标。"));
     m_participationLabel->setWordWrap(true);
@@ -1685,6 +1693,38 @@ QWidget* ConverterPage::buildOutputPanel() {
     connect(m_resetOutputButton, &QPushButton::clicked, this, &ConverterPage::resetOutputDir);
     connect(m_openButton, &QPushButton::clicked, this, &ConverterPage::openOutputFolder);
 
+    m_nameTemplateRow = new QWidget;
+    auto* nameLayout = new QHBoxLayout(m_nameTemplateRow);
+    nameLayout->setContentsMargins(0, 0, 0, 0);
+    nameLayout->setSpacing(10);
+    auto* nameLabel = new QLabel(QStringLiteral("命名模板"));
+    nameLabel->setFixedWidth(84);
+    nameLabel->setStyleSheet(QStringLiteral("color:%1;").arg(p.muted.name()));
+    m_nameTemplateEdit = new QLineEdit;
+    m_nameTemplateEdit->setPlaceholderText(QStringLiteral("{name}"));
+    m_nameTemplateEdit->setMinimumWidth(240);
+    m_nameTemplateEdit->setMinimumHeight(theme::BTN_HEIGHT_MD);
+    m_nameTemplateEdit->setToolTip(QStringLiteral("可用：{name} 原文件名、{target} 目标格式、{date} 日期、{index} 序号。"));
+    auto* nameReset = new QPushButton(QStringLiteral("恢复默认"));
+    nameLayout->addWidget(nameLabel);
+    nameLayout->addWidget(m_nameTemplateEdit, 1);
+    nameLayout->addWidget(nameReset);
+    layout->addWidget(m_nameTemplateRow);
+
+    m_namePreview = new QLabel;
+    m_namePreview->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(p.muted.name()));
+    m_namePreview->setContentsMargins(94, 0, 0, 0);
+    layout->addWidget(m_namePreview);
+    connect(m_nameTemplateEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
+        if (m_loading || m_config == nullptr) return;
+        m_config->set(QStringLiteral("convert.name_template"), text.trimmed());
+        m_config->save();
+        refreshNamePreview();
+    });
+    connect(nameReset, &QPushButton::clicked, this, [this] {
+        m_nameTemplateEdit->setText(QStringLiteral("{name}"));
+    });
+
     auto* sendToRow = new QHBoxLayout;
     m_sendToHint = new QLabel;
     m_sendToHint->setWordWrap(true);
@@ -1713,7 +1753,7 @@ QWidget* ConverterPage::buildOutputPanel() {
 
     m_startButton = new QPushButton(QStringLiteral("开始转换"));
     m_startButton->setObjectName(QStringLiteral("convertStartButton"));
-    m_startButton->setMinimumHeight(44);
+    m_startButton->setMinimumHeight(theme::BTN_HEIGHT_LG);
     m_startButton->setCursor(Qt::PointingHandCursor);
     m_startButton->setStyleSheet(QStringLiteral("QPushButton{background:%1;color:%2;border:none;border-radius:10px;"
                                                 "font-size:14px;font-weight:700;}"
@@ -2211,6 +2251,116 @@ void ConverterPage::refreshSettings() {
     }
 }
 
+void ConverterPage::refreshPresets() {
+    if (m_presetRow == nullptr || m_presetCombo == nullptr) return;
+    const QString target = m_targetCombo != nullptr ? m_targetCombo->currentData().toString() : QString();
+    convert::Category category = convert::Category::Unsupported;
+    if (target == QStringLiteral("pdf")) category = convert::Category::Pdf;
+    else if (target == QStringLiteral("extract")) category = convert::Category::Archive;
+    else if (convert::FormatRegistry::isImageTarget(target)) category = convert::Category::Image;
+    else if (convert::FormatRegistry::isFrameTarget(target) || target == QStringLiteral("gif")
+             || target == QStringLiteral("mp4") || target == QStringLiteral("webm")
+             || target == QStringLiteral("mkv")) category = convert::Category::Video;
+    else if (target == QStringLiteral("mp3") || target == QStringLiteral("wav")
+             || target == QStringLiteral("m4a") || target == QStringLiteral("flac")
+             || target == QStringLiteral("audio-mp3")) category = convert::Category::Audio;
+
+    const QString key = category == convert::Category::Image ? QStringLiteral("image")
+                        : category == convert::Category::Video ? QStringLiteral("video")
+                        : category == convert::Category::Pdf ? QStringLiteral("pdf")
+                        : category == convert::Category::Document ? QStringLiteral("document")
+                        : category == convert::Category::Archive ? QStringLiteral("archive")
+                        : QString();
+    if (key.isEmpty() || m_config == nullptr) {
+        m_presetRow->setVisible(false);
+        m_presetCategoryKey.clear();
+        return;
+    }
+    m_presetRow->setVisible(true);
+    if (key == m_presetCategoryKey) {
+        refreshNamePreview();
+        return;
+    }
+
+    const QVector<convert::Preset> list = convert::presetsFor(category);
+    m_loading = true;
+    m_presetCombo->clear();
+    for (const convert::Preset& preset : list) {
+        m_presetCombo->addItem(preset.label, preset.id);
+    }
+    // 1080p/720p 要等 V08 的视频压缩参数，先放出来但选不了。
+    if (auto* model = qobject_cast<QStandardItemModel*>(m_presetCombo->model())) {
+        for (int i = 0; i < m_presetCombo->count(); ++i) {
+            const QString id = m_presetCombo->itemData(i).toString();
+            if (id == QStringLiteral("1080p") || id == QStringLiteral("720p")) {
+                if (QStandardItem* item = model->item(i)) item->setEnabled(false);
+            }
+        }
+    }
+    const QString saved = m_config->getString(QStringLiteral("convert.presets.%1").arg(key),
+                                              convert::defaultPresetId(category));
+    int index = m_presetCombo->findData(saved);
+    if (index < 0) index = 0;
+    m_presetCombo->setCurrentIndex(index);
+    m_loading = false;
+    m_presetCategoryKey = key;
+    applyPreset(m_presetCombo->currentData().toString());
+    refreshNamePreview();
+}
+
+void ConverterPage::applyPreset(const QString& id) {
+    if (m_config == nullptr || m_presetCombo == nullptr) return;
+    const QString target = m_targetCombo != nullptr ? m_targetCombo->currentData().toString() : QString();
+    convert::Category category = convert::Category::Unsupported;
+    if (target == QStringLiteral("pdf")) category = convert::Category::Pdf;
+    else if (convert::FormatRegistry::isImageTarget(target)) category = convert::Category::Image;
+    else if (convert::FormatRegistry::isFrameTarget(target) || target == QStringLiteral("gif")
+             || target == QStringLiteral("mp4") || target == QStringLiteral("webm")
+             || target == QStringLiteral("mkv")) category = convert::Category::Video;
+    const convert::Preset preset = convert::presetById(category, id);
+    if (preset.id.isEmpty()) return;
+
+    m_loading = true;
+    if (m_qualitySlider != nullptr) {
+        m_qualitySlider->setValue(qBound(1, preset.quality, 100));
+        if (m_qualityValue != nullptr) m_qualityValue->setText(QString::number(m_qualitySlider->value()));
+    }
+    if (m_sizeCombo != nullptr) {
+        const int index = m_sizeCombo->findData(preset.maxDimension);
+        m_sizeCombo->setCurrentIndex(index >= 0 ? index : 0);
+    }
+    if (m_stripBox != nullptr) m_stripBox->setChecked(preset.stripMetadata);
+    if (m_dpiCombo != nullptr) {
+        const int index = m_dpiCombo->findData(preset.dpi);
+        if (index >= 0) m_dpiCombo->setCurrentIndex(index);
+    }
+    if (m_presetExample != nullptr) {
+        m_presetExample->setText(preset.qpdfPreferred ? QStringLiteral("合并时优先无损")
+                                                      : QStringLiteral("已套用"));
+    }
+    m_loading = false;
+    saveSettings();
+}
+
+void ConverterPage::refreshNamePreview() {
+    if (m_namePreview == nullptr) return;
+    const QString target = m_targetCombo != nullptr ? m_targetCombo->currentData().toString() : QString();
+    const QString format = target.isEmpty() ? QStringLiteral("jpg") : target;
+    QString base = QStringLiteral("照片");
+    int total = 0;
+    for (const Item& item : m_items) {
+        if (!item.parentId.isEmpty()) continue;
+        if (!itemParticipates(item, target)) continue;
+        ++total;
+        if (base == QStringLiteral("照片")) base = QFileInfo(item.path).completeBaseName();
+    }
+    if (total == 0) total = 1;
+    const QString pattern = m_nameTemplateEdit != nullptr ? m_nameTemplateEdit->text() : QString();
+    const QString name = convert::OutputNaming::outputName(pattern, base, format, 1, total);
+    const QString ext = convert::OutputNaming::targetExtension(format);
+    m_namePreview->setText(QStringLiteral("示例：%1.%2").arg(name, ext.isEmpty() ? QStringLiteral("jpg") : ext));
+}
+
 void ConverterPage::applyTargetSettings(const QString& target) {
     if (m_imageGroup == nullptr) return;
     m_imageGroup->setVisible(false);
@@ -2219,6 +2369,7 @@ void ConverterPage::applyTargetSettings(const QString& target) {
     m_pdfGroup->setVisible(false);
     m_pdfImageGroup->setVisible(false);
     m_archiveGroup->setVisible(false);
+    refreshPresets();
     if (target.isEmpty()) return;
 
     const bool imageTarget = convert::FormatRegistry::isImageTarget(target);
@@ -2332,7 +2483,7 @@ void ConverterPage::refreshQueue() {
         if (item.status != JobStatus::Running) {
             if (item.parentId.isEmpty() && item.archive) {
                 auto* toggle = new QPushButton(item.expanded ? QStringLiteral("收起") : QStringLiteral("展开"));
-                toggle->setFixedHeight(30);
+                toggle->setFixedHeight(theme::BTN_HEIGHT_SM);
                 toggle->setMinimumWidth(54);
                 const QString id = item.id;
                 connect(toggle, &QPushButton::clicked, this, [this, id] {
@@ -2344,7 +2495,7 @@ void ConverterPage::refreshQueue() {
             }
             if (item.status == JobStatus::Failed && !item.error.isEmpty()) {
                 auto* detail = new QPushButton(QStringLiteral("详情"));
-                detail->setFixedHeight(30);
+                detail->setFixedHeight(theme::BTN_HEIGHT_SM);
                 detail->setMinimumWidth(54);
                 const QString error = item.error;
                 connect(detail, &QPushButton::clicked, this, [this, error] {
@@ -2360,14 +2511,14 @@ void ConverterPage::refreshQueue() {
             }
             if (item.hasView) {
                 auto* view = new QPushButton(QStringLiteral("查看"));
-                view->setFixedHeight(30);
+                view->setFixedHeight(theme::BTN_HEIGHT_SM);
                 view->setMinimumWidth(54);
                 const QString path = item.viewPath;
                 connect(view, &QPushButton::clicked, this, [this, path] { previewOutput(path); });
                 actionLayout->addWidget(view);
             }
             auto* remove = new QPushButton(QStringLiteral("移除"));
-            remove->setFixedHeight(30);
+            remove->setFixedHeight(theme::BTN_HEIGHT_SM);
             remove->setMinimumWidth(54);
             const QString id = item.id;
             connect(remove, &QPushButton::clicked, this, [this, id] {
@@ -2629,7 +2780,8 @@ void ConverterPage::updateItemRow(const QString& id) {
     if (auto* status = m_table->item(row, 3)) status->setText(shortStatus(item->status, item->progress));
 }
 
-ConversionJob ConverterPage::buildJobForItem(const Item& item, const QString& target) const {
+ConversionJob ConverterPage::buildJobForItem(const Item& item, const QString& target,
+                                           int index, int total) const {
     ConversionJob job;
     job.id = item.id;
     job.inputPath = item.path;
@@ -2650,19 +2802,24 @@ ConversionJob ConverterPage::buildJobForItem(const Item& item, const QString& ta
 
     const QString outputDir = job.options.outputDir;
     const QString extension = convert::FormatRegistry::outputExtension(target);
+    const QString nameTemplate = m_nameTemplateEdit != nullptr ? m_nameTemplateEdit->text() : QString();
     const QString baseName = QFileInfo(item.path).completeBaseName();
     if (item.category == Category::Image) {
-        job.outputPath = convert::OutputNaming::outputPath(item.path, extension, outputDir);
+        job.outputPath = convert::OutputNaming::outputPath(item.path, extension, outputDir,
+                                                           nameTemplate, index, total);
     } else if (item.category == Category::Video) {
-        if (!extension.isEmpty()) job.outputPath = convert::OutputNaming::outputPath(item.path, extension, outputDir);
+        if (!extension.isEmpty()) job.outputPath = convert::OutputNaming::outputPath(item.path, extension, outputDir,
+                                                                                    nameTemplate, index, total);
     } else if (item.category == Category::Audio) {
-        job.outputPath = convert::OutputNaming::outputPath(item.path, extension, outputDir);
+        job.outputPath = convert::OutputNaming::outputPath(item.path, extension, outputDir,
+                                                           nameTemplate, index, total);
     } else if (item.category == Category::Pdf) {
         job.outputPath = convert::OutputNaming::uniquePath(QDir(outputDir).filePath(baseName));
         job.operation = convert::Operation::ExportImages;
     } else if (item.category == Category::Document) {
         if (target == QStringLiteral("pdf")) {
-            job.outputPath = convert::OutputNaming::outputPath(item.path, QStringLiteral("pdf"), outputDir);
+            job.outputPath = convert::OutputNaming::outputPath(item.path, QStringLiteral("pdf"), outputDir,
+                                                               nameTemplate, index, total);
             job.operation = convert::Operation::ToPdf;
         } else {
             job.outputPath = convert::OutputNaming::uniquePath(QDir(outputDir).filePath(baseName));
@@ -2693,7 +2850,10 @@ QVector<ConversionJob> ConverterPage::buildJobs(const QString& target) {
         job.options.outputDir = outputDir;
         const QString base = paths.size() == 1 ? QFileInfo(paths.first()).completeBaseName()
                                                : QStringLiteral("合并");
-        job.outputPath = QDir(outputDir).filePath(base + QStringLiteral(".pdf"));
+        const QString nameTemplate = m_nameTemplateEdit != nullptr ? m_nameTemplateEdit->text() : QString();
+        job.outputPath = paths.size() == 1
+                             ? convert::OutputNaming::outputPath(paths.first(), QStringLiteral("pdf"), outputDir, nameTemplate, 1, 1)
+                             : convert::OutputNaming::outputPathForBase(base, QStringLiteral("pdf"), outputDir, nameTemplate, 1, 1);
         QStringList ids;
         for (const Item& item : m_items) {
             if (!item.parentId.isEmpty()) continue;
@@ -2703,10 +2863,17 @@ QVector<ConversionJob> ConverterPage::buildJobs(const QString& target) {
         jobs << job;
         return jobs;
     }
+    int total = 0;
+    for (const Item& item : m_items) {
+        if (!item.parentId.isEmpty()) continue;
+        if (itemParticipates(item, target)) ++total;
+    }
+    int index = 0;
     for (const Item& item : m_items) {
         if (!item.parentId.isEmpty()) continue;
         if (!itemParticipates(item, target)) continue;
-        ConversionJob job = buildJobForItem(item, target);
+        ++index;
+        ConversionJob job = buildJobForItem(item, target, index, total);
         m_jobItems.insert(job.id, QStringList{ item.id });
         jobs << job;
     }
@@ -2931,7 +3098,12 @@ void ConverterPage::loadSettings() {
         const int index = m_dpiCombo->findData(dpi);
         m_dpiCombo->setCurrentIndex(index >= 0 ? index : 0);
     }
+    if (m_nameTemplateEdit != nullptr) {
+        m_nameTemplateEdit->setText(m_config->getString(QStringLiteral("convert.name_template"),
+                                                       QStringLiteral("{name}")));
+    }
     m_loading = false;
+    refreshNamePreview();
 }
 
 void ConverterPage::saveSettings() {
@@ -2950,6 +3122,15 @@ void ConverterPage::saveSettings() {
     if (m_frameLimitSpin != nullptr) m_config->set(QStringLiteral("convert.frame_limit"), m_frameLimitSpin->value());
     if (m_gifFpsSpin != nullptr) m_config->set(QStringLiteral("convert.gif_fps"), m_gifFpsSpin->value());
     if (m_dpiCombo != nullptr) m_config->set(QStringLiteral("convert.dpi"), m_dpiCombo->currentData().toInt());
+    if (m_nameTemplateEdit != nullptr) {
+        m_config->set(QStringLiteral("convert.name_template"), m_nameTemplateEdit->text().trimmed());
+    }
+    if (m_presetCombo != nullptr && !m_presetCategoryKey.isEmpty()) {
+        const QString presetId = m_presetCombo->currentData().toString();
+        if (!presetId.isEmpty()) {
+            m_config->set(QStringLiteral("convert.presets.%1").arg(m_presetCategoryKey), presetId);
+        }
+    }
     m_config->save();
 }
 

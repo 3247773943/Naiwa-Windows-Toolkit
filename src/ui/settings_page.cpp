@@ -10,6 +10,8 @@
 #include <QUrl>
 #include "ui/settings_page.h"
 
+#include "ui/page_header.h"
+
 #include "core/autostart.h"
 #include "core/config.h"
 #include "core/paths.h"
@@ -76,15 +78,13 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
 
     auto* content = new QWidget(m_scroll);
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(32, 28, 32, 32);
-    layout->setSpacing(16);
+    layout->setContentsMargins(theme::PAGE_MARGIN, theme::PAGE_MARGIN_TOP,
+                               theme::PAGE_MARGIN, theme::PAGE_MARGIN_BOTTOM);
+    layout->setSpacing(theme::SECTION_GAP);
 
-    auto* title = new QLabel(QStringLiteral("设置与关于"), content);
-    title->setObjectName(QStringLiteral("PageTitle"));
-    layout->addWidget(title);
-    auto* sub = new QLabel(QStringLiteral("工作台自己的选项；加速球设置在加速球页。"), content);
-    sub->setObjectName(QStringLiteral("PageSub"));
-    layout->addWidget(sub);
+    layout->addWidget(new PageHeader(QStringLiteral("设置与关于"),
+                                     QStringLiteral("工作台自己的选项；加速球设置在加速球页。"),
+                                     QString(), content));
 
     QVBoxLayout* generalLayout = nullptr;
     auto* general = makePanel(content, &generalLayout);

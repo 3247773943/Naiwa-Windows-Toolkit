@@ -1,6 +1,9 @@
 // 备忘：页面里不直接发网络请求；所有耗时操作丢 QtConcurrent，回调只改控件。
 #include "ui/campus_page.h"
 
+#include "ui/page_header.h"
+#include "ui/toast.h"
+
 #include "core/autostart.h"
 #include "core/config.h"
 #include "core/theme.h"
@@ -156,27 +159,16 @@ void CampusPage::buildUi() {
 
     auto* content = new QWidget(scroll);
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(32, 28, 32, 32);
-    layout->setSpacing(16);
+    layout->setContentsMargins(theme::PAGE_MARGIN, theme::PAGE_MARGIN_TOP,
+                               theme::PAGE_MARGIN, theme::PAGE_MARGIN_BOTTOM);
+    layout->setSpacing(theme::SECTION_GAP);
 
-    auto* header = new QHBoxLayout;
-    header->setSpacing(12);
-    auto* titles = new QVBoxLayout;
-    titles->setSpacing(4);
-    auto* title = new QLabel(QStringLiteral("连接校园网"), content);
-    title->setObjectName(QStringLiteral("PageTitle"));
-    titles->addWidget(title);
-    auto* subtitle = new QLabel(
+    auto* header = new PageHeader(
+        QStringLiteral("连接校园网"),
         QStringLiteral("账号密码只保存在本机，只会发给你选定的学校认证门户；日志里不记录密码。"
-                       "发布包默认不带任何账号密码，需要你自己填写。"), content);
-    subtitle->setObjectName(QStringLiteral("PageSub"));
-    subtitle->setWordWrap(true);
-    titles->addWidget(subtitle);
-    header->addLayout(titles, 1);
-    auto* badge = new QLabel(QStringLiteral("校园网"), content);
-    badge->setStyleSheet(badgeStyle());
-    header->addWidget(badge, 0, Qt::AlignTop);
-    layout->addLayout(header);
+                       "发布包默认不带任何账号密码，需要你自己填写。"),
+        QStringLiteral("校园网"), content);
+    layout->addWidget(header);
 
     QGridLayout* statusGrid = nullptr;
     auto* statusCard = makeCard(QStringLiteral("连接状态"), &statusGrid);
@@ -294,12 +286,22 @@ void CampusPage::buildUi() {
     m_autoCheck = new QCheckBox(QStringLiteral("每次启动奶娃工作台时自动登录校园网一次（不复查）"), optionCard);
     m_startupCheck = new QCheckBox(QStringLiteral("随 Windows 开机启动奶娃工作台（与「设置 → 启动」同一个开关）"),
                                    optionCard);
+    m_reconnectCheck = new QCheckBox(QStringLiteral("掉线后自动重连"), optionCard);
     optionGrid->addWidget(m_autoCheck, 0, 0, 1, 2);
     optionGrid->addWidget(m_startupCheck, 1, 0, 1, 2);
+    optionGrid->addWidget(m_reconnectCheck, 2, 0, 1, 2);
     m_autoNote = new QLabel(QString(), optionCard);
     m_autoNote->setObjectName(QStringLiteral("Tiny"));
     m_autoNote->setWordWrap(true);
-    optionGrid->addWidget(m_autoNote, 2, 0, 1, 2);
+    optionGrid->addWidget(m_autoNote, 3, 0, 1, 2);
+    m_reconnectNote = new QLabel(QStringLiteral("只在奶娃工作台运行时生效；检测到掉线会尝试连回当前门户的 WiFi，不会切到你正在用的其他网络。"), optionCard);
+    m_reconnectNote->setObjectName(QStringLiteral("Tiny"));
+    m_reconnectNote->setWordWrap(true);
+    optionGrid->addWidget(m_reconnectNote, 4, 0, 1, 2);
+    m_reconnectLabel = new QLabel(QStringLiteral("最近一次自动重连：还没有"), optionCard);
+    m_reconnectLabel->setObjectName(QStringLiteral("Tiny"));
+    m_reconnectLabel->setWordWrap(true);
+    optionGrid->addWidget(m_reconnectLabel, 5, 0, 1, 2);
     layout->addWidget(optionCard);
     layout->addStretch(1);
 
@@ -325,6 +327,7 @@ void CampusPage::buildUi() {
     connect(clearLogButton, &QPushButton::clicked, this, &CampusPage::clearLog);
     connect(m_autoCheck, &QCheckBox::toggled, this, &CampusPage::onAutoToggled);
     connect(m_startupCheck, &QCheckBox::toggled, this, &CampusPage::onStartupToggled);
+    connect(m_reconnectCheck, &QCheckBox::toggled, this, &CampusPage::onReconnectToggled);
 }
 
 void CampusPage::reload() {
@@ -353,6 +356,7 @@ void CampusPage::loadPortal(const campus::Portal& portal) {
     m_storageButton->setText(m_encrypt ? QStringLiteral("当前：加密存储（点击改为明文）")
                                        : QStringLiteral("当前：明文存储（点击改为加密）"));
     m_autoCheck->setChecked(m_config->getBool(QStringLiteral("campus.auto_login")));
+    m_reconnectCheck->setChecked(m_config->getBool(QStringLiteral("campus.reconnect_enabled"), true));
     const bool ready = campus::credentialReady(portal);
     m_autoCheck->setEnabled(ready);
     m_autoNote->setText(ready
@@ -413,6 +417,7 @@ bool CampusPage::save(bool silent) {
         m_statusLabel->setText(QStringLiteral("校园网设置已保存（%1）").arg(name));
         m_statusLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 12px;").arg(theme::palette().success.name()));
         m_noteLabel->setText(QStringLiteral("已保存。点「一键连接」可立即验证账号密码。"));
+        Toast::notify(this, QStringLiteral("校园网设置已保存"));
     }
     loadPortal(campus::currentPortal(*m_config));
     return true;
@@ -440,7 +445,19 @@ void CampusPage::refreshStatus() {
     }));
 }
 
+void CampusPage::setReconnectStatus(const QString& text) {
+    if (m_reconnectLabel != nullptr) m_reconnectLabel->setText(text);
+}
+
+void CampusPage::onReconnectToggled(bool checked) {
+    if (m_loading || m_config == nullptr) return;
+    m_config->set(QStringLiteral("campus.reconnect_enabled"), checked);
+    m_config->save();
+    emit reconnectToggled(checked);
+}
+
 void CampusPage::connectNow() {
+    emit manualConnectStarted();
     if (m_busy) return;
     if (!save(true)) {
         QMessageBox::warning(this, QStringLiteral("无法连接"), QStringLiteral("请先填写并保存门户地址、账号、密码。"));
@@ -497,6 +514,7 @@ void CampusPage::clearLog() {
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     campus::clearLog();
     m_noteLabel->setText(QStringLiteral("日志已清空"));
+    Toast::notify(this, QStringLiteral("校园网日志已清空"));
     refreshStatus();
 }
 
@@ -528,6 +546,7 @@ void CampusPage::addPortal() {
     const int index = m_portalCombo->findData(portal.id);
     if (index >= 0) m_portalCombo->setCurrentIndex(index);
     m_statusLabel->setText(QStringLiteral("已添加门户：%1").arg(name));
+    Toast::notify(this, QStringLiteral("已添加门户：%1").arg(name));
 }
 
 void CampusPage::editPortal() {
@@ -557,6 +576,7 @@ void CampusPage::editPortal() {
     m_config->save();
     reload();
     m_statusLabel->setText(QStringLiteral("门户已更新"));
+    Toast::notify(this, QStringLiteral("门户已更新"));
 }
 
 void CampusPage::deletePortal() {
@@ -577,6 +597,7 @@ void CampusPage::deletePortal() {
     m_config->save();
     reload();
     m_statusLabel->setText(QStringLiteral("门户已删除"));
+    Toast::notify(this, QStringLiteral("门户已删除"));
 }
 
 void CampusPage::toggleStorage() {
@@ -595,6 +616,7 @@ void CampusPage::toggleStorage() {
         m_statusLabel->setText(m_encrypt ? QStringLiteral("已改为加密存储（仅本机当前用户可解）")
                                          : QStringLiteral("已改为明文存储"));
         loadPortal(campus::currentPortal(*m_config));
+        Toast::notify(this, m_encrypt ? QStringLiteral("已改为加密存储") : QStringLiteral("已改为明文存储"));
     } else {
         QMessageBox::warning(this, QStringLiteral("切换失败"), QStringLiteral("存储方式没改成，详见日志。"));
     }
@@ -623,6 +645,7 @@ void CampusPage::onAutoToggled(bool checked) {
     m_config->set(QStringLiteral("campus.auto_login"), checked);
     m_config->save();
     m_statusLabel->setText(checked ? QStringLiteral("校园网自动登录已开启") : QStringLiteral("校园网自动登录已关闭"));
+    Toast::notify(this, checked ? QStringLiteral("自动登录已开启") : QStringLiteral("自动登录已关闭"));
     m_autoNote->setText(checked
                             ? QStringLiteral("开机自动登录已开启：奶娃工作台每次启动时尝试一次（需要同时开启开机自启才能真正随开机运行）。")
                             : QStringLiteral("自动登录已关闭；仍可随时点「一键连接」。"));
@@ -641,6 +664,7 @@ void CampusPage::onStartupToggled(bool checked) {
     m_startupCheck->setChecked(autostart::isEnabled());
     m_loading = false;
     m_statusLabel->setText(autostart::isEnabled() ? QStringLiteral("开机自启已开启") : QStringLiteral("开机自启已关闭"));
+    Toast::notify(this, autostart::isEnabled() ? QStringLiteral("开机自启已开启") : QStringLiteral("开机自启已关闭"));
     if (autostart::isEnabled() && !m_config->getBool(QStringLiteral("campus.auto_login")) &&
         campus::credentialReady(campus::currentPortal(*m_config))) {
         if (QMessageBox::question(this, QStringLiteral("是否同时自动登录校园网"),
@@ -652,6 +676,7 @@ void CampusPage::onStartupToggled(bool checked) {
             m_autoCheck->setChecked(true);
             m_loading = false;
             m_statusLabel->setText(QStringLiteral("已同时开启：开机时自动登录校园网"));
+            Toast::notify(this, QStringLiteral("已同时开启自动登录"));
         }
     }
 }

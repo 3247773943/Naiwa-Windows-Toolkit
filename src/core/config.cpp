@@ -168,6 +168,10 @@ QJsonObject Config::defaults() {
     QJsonObject campus;
     campus.insert(QStringLiteral("auto_login"), false);
     campus.insert(QStringLiteral("portal_id"), QStringLiteral("swcvc"));
+    campus.insert(QStringLiteral("reconnect_enabled"), true);
+    campus.insert(QStringLiteral("reconnect_interval_s"), 30);
+    campus.insert(QStringLiteral("reconnect_max_failures"), 5);
+    campus.insert(QStringLiteral("reconnect_cooldown_min"), 10);
 
     QJsonObject projector;
     projector.insert(QStringLiteral("setup_done"), false);

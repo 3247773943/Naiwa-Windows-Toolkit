@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(NaiwaWorkbench VERSION 1.0.0.2 LANGUAGES CXX)
+project(NaiwaWorkbench VERSION 1.0.0.3 LANGUAGES CXX)
 enable_language(RC)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -29,6 +29,8 @@ qt_add_executable(NaiwaWorkbench WIN32
     src/core/storage_scan.cpp
     src/core/ignore_list.cpp
     src/core/update_checker.cpp
+    src/core/campus_watch.cpp
+    src/core/campus_watch.h
     src/core/clip_store.cpp
     src/core/clip_import.cpp
     src/core/clip_hotkey.cpp
@@ -46,6 +48,8 @@ qt_add_executable(NaiwaWorkbench WIN32
     src/services/convert/capability_scanner.cpp
     src/services/convert/plugin_downloader.cpp
     src/services/convert/output_naming.cpp
+    src/services/convert/presets.cpp
+    src/services/convert/presets.h
     src/services/convert/send_to.cpp
     src/services/projector/adb_client.cpp
     src/services/projector/projector_media_keys.cpp
@@ -72,6 +76,10 @@ qt_add_executable(NaiwaWorkbench WIN32
     src/ui/cursor_page.cpp
     src/ui/campus_page.cpp
     src/ui/converter_page.cpp
+    src/ui/page_header.cpp
+    src/ui/page_header.h
+    src/ui/toast.cpp
+    src/ui/toast.h
     src/ui/projector_guide.cpp
     src/ui/projector_page.cpp
     src/ui/clip_window.cpp

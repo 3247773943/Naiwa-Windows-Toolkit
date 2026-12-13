@@ -9,6 +9,7 @@
 #include "core/paths.h"
 #include "core/version.h"
 #include "ui/brand.h"
+#include "ui/page_header.h"
 #include "core/theme.h"
 
 #include <QApplication>
@@ -295,14 +296,10 @@ void CleanWindow::buildUi() {
     root->setContentsMargins(theme::PAGE_MARGIN, theme::PAGE_MARGIN_TOP, theme::PAGE_MARGIN, 6);
     root->setSpacing(6);
 
-    auto* title = new QLabel(L("C 盘清理与存储分析"), inner);
-    title->setStyleSheet(theme::titleStyle());
-    root->addWidget(title);
-    auto* subtitle = new QLabel(
-        L("看 C 盘哪里最占地方，按绿/黄/红给出清理建议；删除都走安全通道，不会自动删你的东西。"), inner);
-    subtitle->setWordWrap(true);
-    subtitle->setStyleSheet(theme::subtitleStyle());
-    root->addWidget(subtitle);
+    root->addWidget(new PageHeader(
+        L("C 盘清理与存储分析"),
+        L("看 C 盘哪里最占地方，按绿/黄/红给出清理建议；删除都走安全通道，不会自动删你的东西。"),
+        QString(), inner));
 
     const auto makeCard = [this]() {
         auto* card = new QFrame(this);

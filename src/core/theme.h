@@ -48,10 +48,21 @@ QString sectionStyle();
 QString footerStyle();
 QString separatorStyle();
 
-inline constexpr int PAGE_MARGIN = 20;
-inline constexpr int PAGE_MARGIN_TOP = 16;
-inline constexpr int PAGE_MARGIN_BOTTOM = 20;
-inline constexpr int SECTION_GAP = 16;
-inline constexpr int BTN_MIN_HEIGHT = 34;
+// 备忘：尺寸只从这里取，页面里不要散落魔法数字。
+inline constexpr int SPACE_XS = 4;
+inline constexpr int SPACE_S = 8;
+inline constexpr int SPACE_M = 12;
+inline constexpr int SPACE_L = 16;
+inline constexpr int SPACE_XL = 20;
+inline constexpr int BTN_HEIGHT_SM = 30;
+inline constexpr int BTN_HEIGHT_MD = 34;
+inline constexpr int BTN_HEIGHT_LG = 40;
+inline constexpr int RADIUS_CARD = 12;
+inline constexpr int RADIUS_BTN = 8;
+inline constexpr int PAGE_MARGIN = SPACE_XL;
+inline constexpr int PAGE_MARGIN_TOP = SPACE_L;
+inline constexpr int PAGE_MARGIN_BOTTOM = SPACE_XL;
+inline constexpr int SECTION_GAP = SPACE_L;
+inline constexpr int BTN_MIN_HEIGHT = BTN_HEIGHT_MD;
 
 } // namespace theme

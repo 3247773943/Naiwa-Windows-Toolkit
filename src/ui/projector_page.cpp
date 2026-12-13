@@ -1,5 +1,7 @@
 #include "ui/projector_page.h"
 
+#include "ui/page_header.h"
+
 #include "core/config.h"
 #include "core/projector_paths.h"
 #include "core/theme.h"
@@ -440,8 +442,9 @@ void ProjectorPage::buildUi() {
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     auto* content = new QWidget(scroll);
     auto* contentLayout = new QVBoxLayout(content);
-    contentLayout->setContentsMargins(32, 28, 32, 32);
-    contentLayout->setSpacing(16);
+    contentLayout->setContentsMargins(theme::PAGE_MARGIN, theme::PAGE_MARGIN_TOP,
+                                      theme::PAGE_MARGIN, theme::PAGE_MARGIN_BOTTOM);
+    contentLayout->setSpacing(theme::SECTION_GAP);
     scroll->setWidget(content);
     root->addWidget(scroll);
     m_scroll = scroll;
@@ -450,33 +453,16 @@ void ProjectorPage::buildUi() {
 
     const theme::Palette& p = theme::palette();
 
-    auto* header = new QHBoxLayout;
-    header->setSpacing(12);
-    auto* titles = new QVBoxLayout;
-    titles->setSpacing(4);
-    auto* title = new QLabel(QStringLiteral("投屏器"), content);
-    title->setObjectName(QStringLiteral("PageTitle"));
-    auto* subtitle = new QLabel(
-        QStringLiteral("USB / 无线投屏 · 声音可选电脑、手机或同时 · 首次使用先看右上角说明"), content);
-    subtitle->setObjectName(QStringLiteral("PageSub"));
-    subtitle->setWordWrap(true);
-    titles->addWidget(title);
-    titles->addWidget(subtitle);
-    header->addLayout(titles, 1);
-
-    auto* badge = new QLabel(QStringLiteral("投屏"), content);
-    badge->setStyleSheet(QStringLiteral(
-        "font-size: 11px; font-weight: 600; color: %1; background: %2;"
-        " border: 1px solid %3; border-radius: 9px; padding: 3px 10px;")
-        .arg(p.accent.name(), p.accentSoft.name(QColor::HexArgb), p.accent.name()));
-    header->addWidget(badge, 0, Qt::AlignVCenter);
-
+    auto* header = new PageHeader(
+        QStringLiteral("投屏器"),
+        QStringLiteral("USB / 无线投屏 · 声音可选电脑、手机或同时 · 首次使用先看右上角说明"),
+        QStringLiteral("投屏"), content);
     m_guideButton = new QPushButton(QStringLiteral("手机设置说明"), content);
     m_guideButton->setObjectName(QStringLiteral("Ghost"));
     m_guideButton->setMinimumHeight(theme::BTN_MIN_HEIGHT);
     m_guideButton->setCursor(Qt::PointingHandCursor);
-    header->addWidget(m_guideButton, 0, Qt::AlignVCenter);
-    contentLayout->addLayout(header);
+    header->actions()->addWidget(m_guideButton);
+    contentLayout->addWidget(header);
 
     // 投屏模块内容多，窗口一窄三栏就互相挤压；改成上下排列，画面才有足够宽度。
     contentLayout->addWidget(buildDevicePanel());
@@ -540,7 +526,7 @@ QWidget* ProjectorPage::buildDevicePanel() {
 
     m_startButton = new QPushButton(QStringLiteral("开始投屏"), panel);
     m_startButton->setObjectName(QStringLiteral("Primary"));
-    m_startButton->setMinimumHeight(37);
+    m_startButton->setMinimumHeight(theme::BTN_HEIGHT_LG);
     m_startButton->setCursor(Qt::PointingHandCursor);
     layout->addWidget(m_startButton);
 
