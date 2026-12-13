@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(NaiwaWorkbench VERSION 1.0.0.1 LANGUAGES CXX)
+project(NaiwaWorkbench VERSION 1.0.0.2 LANGUAGES CXX)
 enable_language(RC)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -28,6 +28,7 @@ qt_add_executable(NaiwaWorkbench WIN32
     src/core/clean_exec.cpp
     src/core/storage_scan.cpp
     src/core/ignore_list.cpp
+    src/core/update_checker.cpp
     src/core/clip_store.cpp
     src/core/clip_import.cpp
     src/core/clip_hotkey.cpp
@@ -78,6 +79,7 @@ qt_add_executable(NaiwaWorkbench WIN32
     src/ui/clip_popup.cpp
     src/ui/clean_window.cpp
     src/ui/settings_page.cpp
+    src/ui/update_dialog.cpp
     src/ui/simple_pages.cpp
     src/ui/workbench_window.cpp
 )

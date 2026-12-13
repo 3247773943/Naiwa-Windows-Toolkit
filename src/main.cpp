@@ -17,6 +17,7 @@
 #include "core/service_host.h"
 #include "core/storage_scan.h"
 #include "core/theme.h"
+#include "core/update_checker.h"
 #include "core/version.h"
 #include "services/boost_gateway.h"
 #include "services/convert/archive_engine.h"
@@ -460,6 +461,41 @@ int runCursorUpdateSelfTest() {
           << QStringLiteral("url=%1").arg(url)
           << QStringLiteral("version=%1").arg(QString::fromLatin1(app::VERSION));
     QFile file(QDir(paths::dataDir()).filePath(QStringLiteral("cursor-update-selftest.txt")));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.write(lines.join(QLatin1Char('\n')).toUtf8());
+    }
+    std::fprintf(stderr, "%s\n", lines.join(QLatin1Char('\n')).toUtf8().constData());
+    return ok ? 0 : 1;
+}
+
+
+int runUpdateSelfTest() {
+    UpdateChecker checker;
+    UpdateInfo result;
+    bool done = false;
+    QEventLoop loop;
+    QObject::connect(&checker, &UpdateChecker::finished, &loop, [&](const UpdateInfo& info) {
+        result = info;
+        done = true;
+        loop.quit();
+    });
+    QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+    checker.check();
+    loop.exec();
+    if (!done) {
+        result.error = QStringLiteral("30 秒内没有收到结果。");
+    }
+
+    const bool ok = done && result.ok && !result.tag.isEmpty();
+    QStringList lines;
+    lines << QStringLiteral("update-selftest")
+          << (ok ? QStringLiteral("PASS ") : QStringLiteral("FAIL "))
+                    + (ok ? QStringLiteral("查到最新版本 %1").arg(result.tag) : result.error)
+          << QStringLiteral("latest=%1").arg(result.tag)
+          << QStringLiteral("newer=%1").arg(result.newer ? QStringLiteral("yes") : QStringLiteral("no"))
+          << QStringLiteral("url=%1").arg(result.url)
+          << QStringLiteral("version=%1").arg(QString::fromLatin1(app::VERSION));
+    QFile file(QDir(paths::dataDir()).filePath(QStringLiteral("update-selftest.txt")));
     if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         file.write(lines.join(QLatin1Char('\n')).toUtf8());
     }
@@ -999,6 +1035,9 @@ int main(int argc, char* argv[]) {
     }
     if (args.contains(QStringLiteral("--cursor-update-selftest"))) {
         return runCursorUpdateSelfTest();
+    }
+    if (args.contains(QStringLiteral("--update-selftest"))) {
+        return runUpdateSelfTest();
     }
     if (args.contains(QStringLiteral("--cursor-apply-selftest"))) {
         return runCursorApplySelfTest();

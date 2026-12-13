@@ -28,6 +28,7 @@
 #include "ui/projector_page.h"
 #include "ui/rounded_menu.h"
 #include "ui/settings_page.h"
+#include "ui/update_dialog.h"
 #include "ui/simple_pages.h"
 
 #include <QAction>
@@ -170,9 +171,9 @@ WorkbenchWindow::WorkbenchWindow(Config* config, QWidget* parent)
     });
     themeTimer->start();
 
-    // 备忘：开机先忙自己的，30 秒后再安静地看一眼发布页；不弹窗，失败也不打扰。
+    // 备忘：开机先把自己的界面搭好，几秒后安静地看一眼发布页；失败不打扰，有新版本才提示。
     if (m_config->getBool(QStringLiteral("update.auto_check"), true)) {
-        const int delay = qBound(5000, m_config->getInt(QStringLiteral("update.check_delay_ms"), 30000), 300000);
+        const int delay = qBound(3000, m_config->getInt(QStringLiteral("update.check_delay_ms"), 8000), 10000);
         QTimer::singleShot(delay, this, [this] {
             if (m_settingsPage != nullptr) {
                 m_settingsPage->checkUpdateSilently();
@@ -494,6 +495,26 @@ void WorkbenchWindow::wirePages() {
     });
     connect(m_settingsPage, &SettingsPage::clipboardSettingsChanged,
             this, &WorkbenchWindow::applyClipboardSettings);
+    connect(m_settingsPage, &SettingsPage::updateFound, this,
+            [this](const QString& tag, const QString& url, const QString& notes) {
+                if (m_config->getString(QStringLiteral("update.skipped_version")) == tag) {
+                    return;
+                }
+                // 启动时如果缩在托盘里，不硬把窗口拽出来，先让托盘气泡说一声。
+                if (!isVisible() || isMinimized()) {
+                    if (m_tray != nullptr) {
+                        m_tray->showMessage(QStringLiteral("奶娃工作台有新版本"),
+                                            QStringLiteral("%1 已经可以下载了，打开工作台就能看到。").arg(tag),
+                                            QSystemTrayIcon::Information, 8000);
+                    }
+                    return;
+                }
+                auto* dialog = new UpdateDialog(this, m_config, tag, url, notes);
+                dialog->setAttribute(Qt::WA_DeleteOnClose);
+                dialog->show();
+                dialog->raise();
+                dialog->activateWindow();
+            });
 }
 
 void WorkbenchWindow::applyTheme() {

@@ -5,14 +5,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QImageReader>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QNetworkAccessManager>
-#include <QNetworkProxy>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QSlider>
-#include <QVersionNumber>
 #include <QStandardPaths>
 #include <QUrl>
 #include "ui/settings_page.h"
@@ -20,6 +13,7 @@
 #include "core/autostart.h"
 #include "core/config.h"
 #include "core/paths.h"
+#include "core/update_checker.h"
 #include "core/version.h"
 
 #include "core/theme.h"
@@ -284,7 +278,7 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
     updateButtons->addWidget(m_openReleases);
     updateButtons->addStretch();
     updateLayout->addLayout(updateButtons);
-    auto* updateHint = new QLabel(QStringLiteral("只有点“检查更新”时才联网；不常驻轮询，也不上传本机信息。"), updatePanel);
+    auto* updateHint = new QLabel(QStringLiteral("每次打开会自动查一次，也可以点“检查更新”手动查。只读取发布页的版本号，不上传本机信息。"), updatePanel);
     updateHint->setObjectName(QStringLiteral("Tiny"));
     updateHint->setWordWrap(true);
     updateLayout->addWidget(updateHint);
@@ -391,7 +385,7 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
 
     connect(m_checkUpdate, &QPushButton::clicked, this, &SettingsPage::checkUpdate);
     connect(m_openReleases, &QPushButton::clicked, this, [] {
-        QDesktopServices::openUrl(QUrl(QStringLiteral("https://gitee.com/sxqtsxqt/naiwa-workbench/releases")));
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/SXQT-KING/Naiwa-Windows-Toolkit/releases")));
     });
 
     connect(m_pickBackground, &QPushButton::clicked, this, &SettingsPage::pickBackground);
@@ -441,69 +435,41 @@ void SettingsPage::runUpdateCheck(bool automatic) {
         return;
     }
     m_updateChecking = true;
+    m_updateAutomatic = automatic;
     m_checkUpdate->setEnabled(false);
     if (!automatic) {
         m_updateStatus->setText(QStringLiteral("正在检查…"));
     }
-    if (m_network == nullptr) {
-        m_network = new QNetworkAccessManager(this);
-    }
-    // 提醒（网络）：默认系统代理；代理失败再直连。开 VPN 和不开 VPN 都要能查。
-    m_network->setProxy(QNetworkProxy(QNetworkProxy::DefaultProxy));
-    requestUpdate(false, automatic);
-}
-
-void SettingsPage::requestUpdate(bool direct, bool automatic) {
-    if (m_network == nullptr || m_updateStatus == nullptr || m_checkUpdate == nullptr) {
-        return;
-    }
-    QNetworkRequest request(QUrl(QStringLiteral("https://gitee.com/api/v5/repos/sxqtsxqt/naiwa-workbench/releases/latest")));
-    request.setHeader(QNetworkRequest::UserAgentHeader,
-                      QStringLiteral("NaiwaWorkbench/%1").arg(QString::fromLatin1(app::VERSION)));
-    QNetworkReply* reply = m_network->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, direct, automatic] {
-        reply->deleteLater();
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (reply->error() != QNetworkReply::NoError) {
-            const QString error = reply->errorString();
-            if (status == 404) {
-                m_updateChecking = false;
-                m_checkUpdate->setEnabled(true);
-                m_updateStatus->setText(QStringLiteral("还没有已发布的版本；发布仓库建好后这里会显示最新版号。"));
-                return;
-            }
-            if (!direct) {
-                // 系统代理被 VPN/公司网络拦了，改直连再试一次。
-                m_network->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
-                requestUpdate(true, automatic);
-                return;
-            }
+    if (m_updater == nullptr) {
+        m_updater = new UpdateChecker(this);
+        connect(m_updater, &UpdateChecker::finished, this, [this](const UpdateInfo& info) {
             m_updateChecking = false;
-            m_checkUpdate->setEnabled(true);
-            m_updateStatus->setText(automatic
-                                        ? QStringLiteral("自动检查失败，稍后可在设置里手动重试。")
-                                        : QStringLiteral("检查失败：%1。发布仓库建好后这里会正常显示。")
-                                              .arg(error));
-            return;
-        }
-        m_updateChecking = false;
-        m_checkUpdate->setEnabled(true);
-        const QJsonObject object = QJsonDocument::fromJson(reply->readAll()).object();
-        const QString tag = object.value(QStringLiteral("tag_name")).toString();
-        if (tag.isEmpty()) {
-            m_updateStatus->setText(QStringLiteral("还没有已发布的版本；发布后这里会显示最新版号。"));
-            return;
-        }
-        const QString current = QString::fromLatin1(app::VERSION);
-        const QVersionNumber latestVersion = QVersionNumber::fromString(tag.startsWith(QLatin1Char('v'), Qt::CaseInsensitive) ? tag.mid(1) : tag);
-        const QVersionNumber currentVersion = QVersionNumber::fromString(current);
-        if (!latestVersion.isNull() && latestVersion > currentVersion) {
-            m_updateStatus->setText(QStringLiteral("发现新版本 %1（当前 v%2）。点“打开发布页”下载。")
-                                        .arg(tag, current));
-        } else {
-            m_updateStatus->setText(QStringLiteral("已是最新版本（v%1）；发布页最新为 %2。").arg(current, tag));
-        }
-    });
+            if (m_checkUpdate != nullptr) {
+                m_checkUpdate->setEnabled(true);
+            }
+            if (m_updateStatus == nullptr) {
+                return;
+            }
+            if (!info.ok) {
+                m_updateStatus->setText(m_updateAutomatic
+                                            ? QStringLiteral("自动检查没成功，稍后可以在设置里手动检查。")
+                                            : QStringLiteral("检查失败：%1。").arg(info.error));
+                return;
+            }
+            const QString current = QString::fromLatin1(app::VERSION);
+            if (info.newer) {
+                m_updateStatus->setText(QStringLiteral("发现新版本 %1（当前 v%2）。点上方的“打开发布页”下载。")
+                                            .arg(info.tag, current));
+                if (m_updateAutomatic) {
+                    emit updateFound(info.tag, info.url, info.notes);
+                }
+            } else {
+                m_updateStatus->setText(QStringLiteral("已是最新版本（v%1）；发布页最新为 %2。")
+                                            .arg(current, info.tag));
+            }
+        });
+    }
+    m_updater->check();
 }
 
 void SettingsPage::pickBackground() {

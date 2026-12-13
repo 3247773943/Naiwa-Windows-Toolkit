@@ -3,12 +3,12 @@
 #include <QWidget>
 
 class Config;
+class UpdateChecker;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QKeySequenceEdit;
-class QNetworkAccessManager;
 class QPushButton;
 class QScrollArea;
 class QSlider;
@@ -33,12 +33,12 @@ public slots:
 signals:
     void settingsChanged();
     void clipboardSettingsChanged();
+    void updateFound(const QString& tag, const QString& url, const QString& notes);
 
 private:
     void pickBackground();
     void resetBackground();
     void runUpdateCheck(bool automatic);
-    void requestUpdate(bool direct, bool automatic);
     void applyClipLimit();
     void saveHotkey();
     void updateHotkeyState();
@@ -70,7 +70,8 @@ private:
     QLabel* m_updateStatus = nullptr;
     QPushButton* m_checkUpdate = nullptr;
     QPushButton* m_openReleases = nullptr;
-    QNetworkAccessManager* m_network = nullptr;
+    UpdateChecker* m_updater = nullptr;
     bool m_syncing = false;
     bool m_updateChecking = false;
+    bool m_updateAutomatic = false;
 };

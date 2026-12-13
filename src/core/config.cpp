@@ -205,8 +205,9 @@ QJsonObject Config::defaults() {
 
     QJsonObject update;
     update.insert(QStringLiteral("auto_check"), true);
-    update.insert(QStringLiteral("check_delay_ms"), 30000);
-    update.insert(QStringLiteral("repo"), QStringLiteral("naiwa-workbench"));
+    update.insert(QStringLiteral("check_delay_ms"), 8000);
+    update.insert(QStringLiteral("skipped_version"), QString());
+    update.insert(QStringLiteral("repo"), QStringLiteral("Naiwa-Windows-Toolkit"));
 
     QJsonObject window;
     window.insert(QStringLiteral("width"), 1280);
