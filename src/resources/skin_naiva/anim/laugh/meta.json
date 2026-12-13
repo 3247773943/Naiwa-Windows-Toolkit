@@ -1,0 +1,12 @@
+{
+  "name": "laugh",
+  "fps": 20,
+  "frame_count": 223,
+  "width": 143,
+  "height": 190,
+  "canvas_aspect": 0.7526,
+  "audio": "audio.wav",
+  "duration_s": 11.15,
+  "frame_ext": "webp",
+  "source": "奶娃大笑.mp4"
+}

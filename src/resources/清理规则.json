@@ -1,0 +1,252 @@
+{
+  "_说明": [
+    "加速球清理规则库 v1.0.0.0",
+    "字段含义：risk = green/yellow/red（三色分级，red 永不参与全选）；channel = deletable/recyclable/quarantine（必须写明走哪条准入通道，留空会在加载时报错）。",
+    "硬红线：本文件里不写任何 %SystemRoot% 下的路径（C:\\Windows、System32、WinSxS 等属绝对禁区，只分析不删），也绝对不写微信 / QQ 的数据目录（命中即拒绝代删）。",
+    "路径若指向目录，含义是「清理该目录的内容」，不是删掉目录本身。",
+    "channel=deletable 只有在 %TEMP% / %LOCALAPPDATA%\\Temp 等白名单根之下才真的永久删除，其它情况一律自动降级为回收站。",
+    "channel=quarantine 用于程序目录（Program Files）里的第三方缓存：先移进隔离区，可一键还原。"
+  ],
+  "version": "1.0.0.0",
+  "groups": [
+    {
+      "id": "temp",
+      "name": "临时文件",
+      "items": [
+        {
+          "id": "user_temp",
+          "name": "当前用户的临时文件夹",
+          "paths": [
+            "%TEMP%"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "软件运行时的临时文件，删掉后系统会重新建；正在被占用的文件会自动跳过"
+        },
+        {
+          "id": "crash_dumps",
+          "name": "应用崩溃转储（CrashDumps）",
+          "paths": [
+            "%LOCALAPPDATA%\\CrashDumps"
+          ],
+          "risk": "yellow",
+          "channel": "recyclable",
+          "note": "程序崩溃时留下的内存转储，往往单个就有几百 MB；如果正在排查某个软件的崩溃，先别删"
+        }
+      ]
+    },
+    {
+      "id": "app_cache",
+      "name": "应用缓存",
+      "items": [
+        {
+          "id": "chrome_cache",
+          "name": "Chrome 浏览器缓存",
+          "paths": [
+            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "网页缓存，删后浏览器自动重建，不影响书签与登录状态",
+          "app": "Chrome"
+        },
+        {
+          "id": "edge_cache",
+          "name": "Edge 浏览器缓存",
+          "paths": [
+            "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "同上，Edge 的网页缓存",
+          "app": "Edge"
+        },
+        {
+          "id": "pip_cache",
+          "name": "pip 下载缓存",
+          "paths": [
+            "%LOCALAPPDATA%\\pip\\Cache"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "Python 包安装缓存，删后下次安装会重新下载",
+          "app": "开发工具"
+        },
+        {
+          "id": "npm_cache",
+          "name": "npm 缓存",
+          "paths": [
+            "%APPDATA%\\npm-cache",
+            "%LOCALAPPDATA%\\npm-cache"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "Node 包缓存，删后 `npm install` 会重新下载",
+          "app": "开发工具"
+        }
+      ]
+    },
+    {
+      "id": "error_report",
+      "name": "错误报告与日志",
+      "items": [
+        {
+          "id": "wer_queue",
+          "name": "Windows 错误报告队列",
+          "paths": [
+            "%LOCALAPPDATA%\\Microsoft\\Windows\\WER"
+          ],
+          "risk": "yellow",
+          "channel": "recyclable",
+          "note": "系统收集的崩溃报告；删了以后不再向微软发送，一般没影响"
+        }
+      ]
+    },
+    {
+      "id": "thumb_cache",
+      "name": "缩略图与图标缓存",
+      "items": [
+        {
+          "id": "thumbcache",
+          "name": "资源管理器缩略图缓存",
+          "paths": [
+            "%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer\\thumbcache_*.db"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "删后第一次浏览图片文件夹会稍慢，系统会自动重建"
+        },
+        {
+          "id": "iconcache",
+          "name": "图标缓存（IconCache.db）",
+          "paths": [
+            "%LOCALAPPDATA%\\IconCache.db"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "桌面图标缓存，删后个别图标可能短暂显示异常，刷新或重启资源管理器即恢复"
+        }
+      ]
+    },
+    {
+      "id": "user_data",
+      "name": "需要你自己决定的",
+      "items": [
+        {
+          "id": "downloads_installers",
+          "name": "下载目录里的安装包（.exe / .msi / .zip）",
+          "paths": [
+            "%USERPROFILE%\\Downloads\\*.exe",
+            "%USERPROFILE%\\Downloads\\*.msi",
+            "%USERPROFILE%\\Downloads\\*.zip"
+          ],
+          "risk": "red",
+          "channel": "recyclable",
+          "note": "这是你自己下载的文件，删了要重新下。红色项永不参与「全选」，要删必须你亲手勾"
+        }
+      ]
+    },
+    {
+      "id": "program_cache",
+      "name": "程序目录里的第三方缓存（只能进隔离区）",
+      "items": [
+        {
+          "id": "steam_appcache",
+          "name": "Steam 客户端缓存（appcache）",
+          "paths": [
+            "%ProgramFiles(x86)%\\Steam\\appcache",
+            "%ProgramFiles%\\Steam\\appcache"
+          ],
+          "risk": "green",
+          "channel": "quarantine",
+          "note": "Steam 会自己重建；因为它在程序目录里，本程序只把它移进隔离区，可一键还原",
+          "app": "Steam"
+        },
+        {
+          "id": "steam_htmlcache",
+          "name": "Steam 内置浏览器缓存（htmlcache）",
+          "paths": [
+            "%ProgramFiles(x86)%\\Steam\\config\\htmlcache",
+            "%ProgramFiles%\\Steam\\config\\htmlcache"
+          ],
+          "risk": "green",
+          "channel": "quarantine",
+          "note": "同上，只移入隔离区",
+          "app": "Steam"
+        }
+      ]
+    },
+    {
+      "id": "app_soft_cache",
+      "name": "常用软件缓存",
+      "items": [
+        {
+          "id": "quark_update_cache",
+          "name": "夸克网盘更新包缓存",
+          "app": "夸克网盘",
+          "paths": [
+            "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\updates"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "客户端下载的更新安装包，装完就没用了；删了下次更新会重新下载。"
+        },
+        {
+          "id": "quark_pars_temp",
+          "name": "夸克网盘解析临时文件",
+          "app": "夸克网盘",
+          "paths": [
+            "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\pars_data\\files"
+          ],
+          "risk": "yellow",
+          "channel": "recyclable",
+          "note": "在线预览/解析文件时落盘的临时数据；如果有正在转存的任务，先等它完成再清。"
+        },
+        {
+          "id": "jianying_cache",
+          "name": "剪映缓存（特效/模板）",
+          "app": "剪映",
+          "paths": [
+            "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "特效、模板、素材的本地缓存，删后用到时自动重新下载；不影响已导出的视频和草稿。"
+        },
+        {
+          "id": "jianying_cef_cache",
+          "name": "剪映内置浏览器缓存",
+          "app": "剪映",
+          "paths": [
+            "%LOCALAPPDATA%\\JianyingPro\\User Data\\CEF"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "剪映登录/素材页用的浏览器组件缓存，删后自动重建。"
+        },
+        {
+          "id": "wps_cache",
+          "name": "WPS 缓存",
+          "app": "WPS",
+          "paths": [
+            "%APPDATA%\\kingsoft\\office6\\cache"
+          ],
+          "risk": "green",
+          "channel": "recyclable",
+          "note": "WPS 的临时缓存，删后自动重建；不影响文档。"
+        },
+        {
+          "id": "wps_backup",
+          "name": "WPS 文档备份",
+          "app": "WPS",
+          "paths": [
+            "%APPDATA%\\kingsoft\\office6\\backup"
+          ],
+          "risk": "yellow",
+          "channel": "recyclable",
+          "note": "WPS 自动保留的文档备份，误删文档时能靠它找回；确认不需要再清。"
+        }
+      ]
+    }
+  ]
+}

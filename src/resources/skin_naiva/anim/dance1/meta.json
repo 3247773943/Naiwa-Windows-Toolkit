@@ -1,0 +1,12 @@
+{
+  "name": "dance1",
+  "fps": 20,
+  "frame_count": 155,
+  "width": 126,
+  "height": 240,
+  "canvas_aspect": 0.525,
+  "audio": "audio.wav",
+  "duration_s": 7.75,
+  "frame_ext": "webp",
+  "source": "奶娃跳舞1.mp4"
+}
