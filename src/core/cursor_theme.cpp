@@ -72,22 +72,81 @@ bool writeDefaultScheme(const QString& name) {
     return result == ERROR_SUCCESS;
 }
 
+// Windows 自带方案“Windows Default”里 17 个角色的先后顺序：注册表按这个顺序用逗号拼起来。
+const char* const kSchemeRoles[] = {
+    "Arrow",   "Help",       "AppStarting", "Wait",     "Crosshair", "IBeam",
+    "NWPen",   "No",         "SizeNS",      "SizeWE",   "SizeNWSE",  "SizeNESW",
+    "SizeAll", "UpArrow",    "Hand",        "Pin",      "Person",
+};
+
+QString expandEnvironmentPath(const QString& path) {
+    if (path.isEmpty()) {
+        return QString();
+    }
+    wchar_t expanded[32768] = {};
+    const DWORD length = ExpandEnvironmentStringsW(
+        reinterpret_cast<LPCWSTR>(path.utf16()), expanded,
+        static_cast<DWORD>(std::size(expanded)));
+    return (length > 0 && length < std::size(expanded))
+               ? QString::fromWCharArray(expanded, int(length - 1))
+               : path;
+}
+
+QString resolveExistingFile(const QString& path) {
+    const QString native = QDir::toNativeSeparators(expandEnvironmentPath(path));
+    return (!native.isEmpty() && QFileInfo::exists(native)) ? native : QString();
+}
+
+// 各角色对应的 Windows 自带光标文件；方案里留空（表示“用系统内置”）时靠这张表兜底。
+QString builtinNativeCursorName(const QString& role) {
+    if (role == QStringLiteral("Arrow")) return QStringLiteral("aero_arrow.cur");
+    if (role == QStringLiteral("Help")) return QStringLiteral("aero_helpsel.cur");
+    if (role == QStringLiteral("AppStarting")) return QStringLiteral("aero_working.ani");
+    if (role == QStringLiteral("Wait")) return QStringLiteral("aero_busy.ani");
+    if (role == QStringLiteral("Crosshair")) return QStringLiteral("cross_r.cur");
+    if (role == QStringLiteral("IBeam")) return QStringLiteral("beam_r.cur");
+    if (role == QStringLiteral("NWPen")) return QStringLiteral("aero_pen.cur");
+    if (role == QStringLiteral("No")) return QStringLiteral("aero_unavail.cur");
+    if (role == QStringLiteral("SizeNS")) return QStringLiteral("aero_ns.cur");
+    if (role == QStringLiteral("SizeWE")) return QStringLiteral("aero_ew.cur");
+    if (role == QStringLiteral("SizeNWSE")) return QStringLiteral("aero_nwse.cur");
+    if (role == QStringLiteral("SizeNESW")) return QStringLiteral("aero_nesw.cur");
+    if (role == QStringLiteral("SizeAll")) return QStringLiteral("aero_move.cur");
+    if (role == QStringLiteral("UpArrow")) return QStringLiteral("aero_up.cur");
+    if (role == QStringLiteral("Hand")) return QStringLiteral("aero_link.cur");
+    if (role == QStringLiteral("Pin")) return QStringLiteral("aero_pin.cur");
+    if (role == QStringLiteral("Person")) return QStringLiteral("aero_person.cur");
+    return QString();
+}
+
 QString defaultNativeCursorFile(const QString& role) {
     const QString root = qEnvironmentVariable("SystemRoot", QStringLiteral("C:\\Windows"));
     const QString dir = QDir(root).filePath(QStringLiteral("Cursors"));
-    if (role == QStringLiteral("IBeam")) {
-        return QDir(dir).filePath(QStringLiteral("beam_r.cur"));
+
+    int index = -1;
+    for (int i = 0; i < int(std::size(kSchemeRoles)); ++i) {
+        if (role == QLatin1String(kSchemeRoles[i])) {
+            index = i;
+            break;
+        }
     }
-    if (role == QStringLiteral("Crosshair")) {
-        return QDir(dir).filePath(QStringLiteral("cross_r.cur"));
+    // 优先读系统自己的“Windows Default”方案：不同 Windows 版本的自带文件名不全一样。
+    if (index >= 0) {
+        const QStringList scheme =
+            QSettings(QStringLiteral("HKEY_CURRENT_USER\\Control Panel\\Cursors\\Schemes"),
+                      QSettings::NativeFormat)
+                .value(QStringLiteral("Windows Default"))
+                .toString()
+                .split(QLatin1Char(','), Qt::KeepEmptyParts);
+        if (index < scheme.size()) {
+            const QString file = resolveExistingFile(scheme.at(index));
+            if (!file.isEmpty()) {
+                return file;
+            }
+        }
     }
-    if (role == QStringLiteral("Person")) {
-        return QDir(dir).filePath(QStringLiteral("aero_person.cur"));
-    }
-    if (role == QStringLiteral("Pin")) {
-        return QDir(dir).filePath(QStringLiteral("aero_pin.cur"));
-    }
-    return QString();
+    const QString name = builtinNativeCursorName(role);
+    return name.isEmpty() ? QString() : resolveExistingFile(QDir(dir).filePath(name));
 }
 
 QString errorText(const QString& text) {
@@ -379,21 +438,18 @@ int applyCursorEntries(int pixels, bool useDefaultForEmpty) {
         }
 
         if (icon == nullptr && useDefaultForEmpty) {
-            // 备份里的空值表示系统默认角色。不能直接 LoadCursor 当前系统表：
-            // 表里可能还装着奶娃光标，会把奶娃文本光标又“恢复”回来。
+            // 备份里的空值表示系统默认角色，只能按系统自带文件还原。SetSystemCursor 换过之后
+            // LoadCursor 拿回来的就是被换上去的那一枚，拿它兜底等于把奶娃光标又装一遍——
+            // “恢复系统光标”点了没反应，箭头一直是奶娃的，原因就在这里。
             const QString fallback = defaultNativeCursorFile(role.key);
-            if (!fallback.isEmpty() && QFile::exists(fallback)) {
+            if (!fallback.isEmpty()) {
                 icon = static_cast<HCURSOR>(LoadImageW(
                     nullptr, reinterpret_cast<LPCWSTR>(fallback.utf16()), IMAGE_CURSOR,
                     value, value, LR_LOADFROMFILE));
             }
             if (icon == nullptr) {
-                // 最后才退回共享光标；SetSystemCursor 会销毁传入句柄，所以先 CopyIcon。
-                HCURSOR shared =
-                    LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(static_cast<ULONG_PTR>(id)));
-                if (shared != nullptr) {
-                    icon = CopyIcon(shared);
-                }
+                applog::warn(QStringLiteral("没有找到 %1 的系统默认光标文件，这一项先跳过")
+                                 .arg(role.key));
             }
         }
         if (icon == nullptr) {

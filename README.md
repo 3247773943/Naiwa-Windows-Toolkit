@@ -2,7 +2,7 @@
 
 奶娃工作台是一个住在 Windows 桌面上的奶娃小工具箱：深色底、奶娃黄，一打开就是那只圆滚滚的奶娃站在背景里看着你；桌面上还能放一只会跳会笑的奶娃悬浮球，点一下就能给电脑松口气。
 
-现在是 v1.0.0.0，Windows 10 / 11，C++17 + Qt 6 原生窗口，不套网页。
+现在是 v1.0.0.1，Windows 10 / 11，C++17 + Qt 6 原生窗口，不套网页。
 
 ## 奶娃不只是一个名字
 
@@ -60,8 +60,8 @@
 
 最新版都在这里：https://github.com/3247773943/Naiwa-Windows-Toolkit/releases/latest
 
-- `NaiwaWorkbench-1.0.0.0-setup.exe`：安装版，装到 Program Files，可以勾选安装深度加速服务（需要管理员）。卸载时会保留 `%LOCALAPPDATA%\NaiwaWorkbench` 里的个人数据。
-- `NaiwaWorkbench-portable-v1.0.0.0.zip`：便携版，解压即用，不写系统服务，深度加速自动降级成普通加速。
+- `NaiwaWorkbench-1.0.0.1-setup.exe`：安装版，装到 Program Files，可以勾选安装深度加速服务（需要管理员）。卸载时会保留 `%LOCALAPPDATA%\NaiwaWorkbench` 里的个人数据。
+- `NaiwaWorkbench-portable-v1.0.0.1.zip`：便携版，解压即用，不写系统服务，深度加速自动降级成普通加速。
 
 两个包都自带 FFmpeg、adb、scrcpy 这些引擎，文件转换和投屏开箱就能用。
 

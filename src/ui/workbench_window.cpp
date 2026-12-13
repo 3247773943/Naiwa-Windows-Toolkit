@@ -711,7 +711,7 @@ void WorkbenchWindow::buildTray() {
 
     m_tray = new QSystemTrayIcon(this);
     m_tray->setIcon(makeBrandIcon(32));
-    m_tray->setToolTip(QStringLiteral("奶娃工作台 v1.0.0.0"));
+    m_tray->setToolTip(QStringLiteral("奶娃工作台 v%1").arg(QString::fromLatin1(app::VERSION)));
 
     auto* menu = new RoundedMenu(this);
     auto* open = menu->addAction(QStringLiteral("打开工作台"));

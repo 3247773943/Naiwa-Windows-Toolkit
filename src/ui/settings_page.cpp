@@ -300,7 +300,9 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
     appName->setStyleSheet(QStringLiteral("font-size:18px;font-weight:700;color:#F5C451;"));
     aboutLayout->addWidget(appName);
 
-    auto* version = new QLabel(QStringLiteral("v1.0.0.0 · C++17 / Qt 6.8 Widgets"), about);
+    auto* version = new QLabel(
+        QStringLiteral("v%1 · C++17 / Qt 6.8 Widgets").arg(QString::fromLatin1(app::VERSION)),
+        about);
     version->setObjectName(QStringLiteral("Muted"));
     aboutLayout->addWidget(version);
 

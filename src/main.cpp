@@ -888,7 +888,7 @@ int main(int argc, char* argv[]) {
     app.installEventFilter(new NoWheelFilter(&app));
     QApplication::setQuitOnLastWindowClosed(false);
     QApplication::setApplicationName(QStringLiteral("NaiwaWorkbench"));
-    QApplication::setApplicationVersion(QStringLiteral("1.0.0.0"));
+    QApplication::setApplicationVersion(QString::fromLatin1(app::VERSION));
     QApplication::setOrganizationName(QStringLiteral("书写晴天"));
 
     QFont font(QStringLiteral("Microsoft YaHei UI"));
