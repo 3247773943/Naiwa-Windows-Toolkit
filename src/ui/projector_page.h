@@ -22,6 +22,7 @@ class QScrollArea;
 class QScreen;
 class QSpinBox;
 class QTimer;
+class EmptyState;
 class ProjectorGuide;
 class ProjectorOsd;
 class ProjectorOverlay;
@@ -128,6 +129,7 @@ private:
     QLabel* m_audioHint = nullptr;
     QLabel* m_stageHint = nullptr;
     QListWidget* m_deviceList = nullptr;
+    EmptyState* m_deviceEmpty = nullptr;
     QLineEdit* m_wirelessIp = nullptr;
     QSpinBox* m_wirelessPort = nullptr;
     QComboBox* m_historyCombo = nullptr;

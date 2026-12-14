@@ -4,7 +4,9 @@
 #include "services/clip_listener.h"
 #include "core/theme.h"
 #include "ui/clip_actions.h"
+#include "ui/toast.h"
 #include "ui/page_header.h"
+#include "ui/empty_state.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -13,9 +15,11 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
+#include <QEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileInfo>
+#include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -106,7 +110,7 @@ void ClipWindow::buildUi()
     auto* toolbar = new QHBoxLayout();
     toolbar->setSpacing(8);
     m_search = new QLineEdit(this);
-    m_search->setPlaceholderText(L("搜索内容、来源应用、图片文件名或文件路径…"));
+    m_search->setPlaceholderText(L("搜索内容、来源应用、图片里的文字…"));
     m_search->setClearButtonEnabled(true);
     m_search->setMinimumHeight(theme::BTN_MIN_HEIGHT);
     toolbar->addWidget(m_search, 1);
@@ -159,6 +163,38 @@ void ClipWindow::buildUi()
     m_table->verticalHeader()->setDefaultSectionSize(34);
     root->addWidget(m_table, 1);
 
+    m_empty = new EmptyState(QStringLiteral("empty-search"),
+                             L("还没有剪贴板记录"),
+                             L("复制一段文字、一张图片或一批文件，这里会自动出现。"),
+                             QString(), m_table->viewport());
+    m_empty->setVisible(false);
+    m_table->viewport()->installEventFilter(this);
+
+    m_ocrPanel = new QFrame(this);
+    m_ocrPanel->setObjectName(QStringLiteral("ClipOcrPanel"));
+    m_ocrPanel->setStyleSheet(theme::style(QStringLiteral("QFrame#ClipOcrPanel { background: {surface}; border: 1px solid {border}; border-radius: 10px; }")));
+    auto* ocrLayout = new QVBoxLayout(m_ocrPanel);
+    ocrLayout->setContentsMargins(14, 10, 14, 10);
+    ocrLayout->setSpacing(6);
+    auto* ocrHead = new QHBoxLayout();
+    auto* ocrTitle = new QLabel(L("图片文字"), m_ocrPanel);
+    ocrTitle->setStyleSheet(theme::style(QStringLiteral("color: {text}; font-weight: 600;")));
+    ocrHead->addWidget(ocrTitle);
+    ocrHead->addStretch(1);
+    m_ocrCopy = new QPushButton(L("复制文字"), m_ocrPanel);
+    m_ocrCopy->setMinimumHeight(theme::BTN_HEIGHT_SM);
+    m_ocrCopy->setCursor(Qt::PointingHandCursor);
+    connect(m_ocrCopy, &QPushButton::clicked, this, &ClipWindow::copyOcrText);
+    ocrHead->addWidget(m_ocrCopy);
+    ocrLayout->addLayout(ocrHead);
+    m_ocrView = new QPlainTextEdit(m_ocrPanel);
+    m_ocrView->setReadOnly(true);
+    m_ocrView->setMaximumHeight(84);
+    m_ocrView->setFrameShape(QFrame::NoFrame);
+    ocrLayout->addWidget(m_ocrView);
+    m_ocrPanel->setVisible(false);
+    root->addWidget(m_ocrPanel);
+
     auto* actions = new QHBoxLayout();
     actions->setSpacing(8);
     for (const QString& text : {L("复制"), L("打开所在文件夹"), L("查看原文")}) {
@@ -207,7 +243,7 @@ void ClipWindow::buildUi()
     m_status->setStyleSheet(theme::style(QStringLiteral("color: {muted};")));
     bottom->addWidget(m_status, 1);
     m_stats = new QLabel(this);
-    m_stats->setStyleSheet(theme::style(QStringLiteral("color: {muted}; background: #14161C; padding: 4px 8px; border-radius: 6px;")));
+    m_stats->setStyleSheet(theme::style(QStringLiteral("color: {muted}; background: {surfaceAlt}; padding: 4px 8px; border-radius: 6px;")));
     bottom->addWidget(m_stats, 0, Qt::AlignRight);
     root->addLayout(bottom);
 
@@ -238,6 +274,10 @@ void ClipWindow::buildUi()
         }
         QMenu menu(this);
         menu.addAction(L("复制"), this, &ClipWindow::copySelected);
+        const ClipItem contextItem = selectedItem();
+        QAction* plain = menu.addAction(L("复制纯文本"));
+        plain->setEnabled(contextItem.id > 0 && !contextItem.isImage() && !contextItem.isFiles());
+        connect(plain, &QAction::triggered, this, &ClipWindow::copyPlainSelected);
         menu.addAction(L("收藏 / 取消收藏"), this, &ClipWindow::toggleFavorite);
         menu.addAction(L("置顶 / 取消置顶"), this, &ClipWindow::togglePin);
         menu.addAction(L("查看原文"), this, &ClipWindow::viewOriginal);
@@ -253,6 +293,15 @@ void ClipWindow::showEvent(QShowEvent* event)
     QWidget::showEvent(event);
     refreshSources();
     reload();
+}
+
+bool ClipWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (m_table != nullptr && m_empty != nullptr && watched == m_table->viewport()
+        && event->type() == QEvent::Resize) {
+        m_empty->setGeometry(m_table->viewport()->rect());
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void ClipWindow::refreshSources()
@@ -331,6 +380,21 @@ void ClipWindow::reload()
     }
     updateButtons();
     updateStats();
+    updateEmptyState(items.isEmpty());
+}
+
+void ClipWindow::updateEmptyState(bool empty)
+{
+    if (m_empty == nullptr || m_table == nullptr) {
+        return;
+    }
+    const bool noRecords = m_store == nullptr || !m_store->ok()
+                          || m_store->stats().value(QStringLiteral("total")) == 0;
+    m_empty->setMessage(noRecords ? L("还没有剪贴板记录") : L("没找到匹配的记录"),
+                        noRecords ? L("复制一段文字、一张图片或一批文件，这里会自动出现。")
+                                  : L("换个关键词或筛选条件试试。"));
+    m_empty->setGeometry(m_table->viewport()->rect());
+    m_empty->setVisible(empty);
 }
 
 void ClipWindow::updateStats()
@@ -394,6 +458,44 @@ void ClipWindow::updateButtons()
     if (count > 0 && m_status != nullptr) {
         m_status->setText(QStringLiteral("已选 %1 项").arg(count));
     }
+    updateOcrPanel();
+}
+
+void ClipWindow::updateOcrPanel()
+{
+    if (m_ocrPanel == nullptr || m_ocrView == nullptr || m_store == nullptr) {
+        return;
+    }
+    const QVector<qint64> ids = selectedIds();
+    const ClipItem item = ids.size() == 1 ? m_store->item(ids.first()) : ClipItem();
+    const bool image = item.id > 0 && item.isImage();
+    m_ocrPanel->setVisible(image);
+    if (!image) {
+        return;
+    }
+    if (item.ocrText.isEmpty()) {
+        m_ocrView->setPlainText(L("这张图里没识别到文字"));
+    } else {
+        m_ocrView->setPlainText(item.ocrText);
+    }
+    m_ocrCopy->setEnabled(!item.ocrText.isEmpty());
+}
+
+void ClipWindow::copyOcrText()
+{
+    const QVector<qint64> ids = selectedIds();
+    if (ids.size() != 1 || m_store == nullptr) {
+        return;
+    }
+    const ClipItem item = m_store->item(ids.first());
+    if (item.ocrText.isEmpty()) {
+        return;
+    }
+    if (m_listener != nullptr) {
+        m_listener->markSelfWrite(item.ocrText);
+    }
+    QApplication::clipboard()->setText(item.ocrText);
+    m_status->setText(L("图片里的文字已复制。"));
 }
 
 void ClipWindow::copySelected()
@@ -410,6 +512,23 @@ void ClipWindow::copySelected()
         return;
     }
     m_status->setText(message.isEmpty() ? L("已复制到剪贴板。") : message);
+}
+
+void ClipWindow::copyPlainSelected()
+{
+    const ClipItem item = selectedItem();
+    if (item.id == 0) {
+        return;
+    }
+    QString message;
+    if (!clip_actions::copyPlainText(item, m_listener, this, &message)) {
+        if (!message.isEmpty()) {
+            m_status->setText(message);
+        }
+        return;
+    }
+    m_status->setText(message);
+    Toast::notify(this, message, Toast::Success, 2200);
 }
 
 void ClipWindow::toggleFavorite()

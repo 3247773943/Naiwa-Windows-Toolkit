@@ -27,6 +27,8 @@ public:
 
 signals:
     void captured(const QString& summary);
+    // 新图片入库后通知 OCR：id 用来回写结果，path 是原图文件。
+    void imageStored(qint64 id, const QString& path);
 
 private:
     void capture();

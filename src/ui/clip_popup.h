@@ -21,6 +21,7 @@ public:
     void popupNearCursor();
     void reload();
     void setPositionMode(const QString& mode);
+    void setPlainPasteEnabled(bool enabled);
 
 signals:
     void openFullRequested();
@@ -33,6 +34,7 @@ protected:
 
 private:
     void copyCurrent();
+    void pasteCurrent();
     void updateButtons();
 
     ClipStore* m_store = nullptr;
@@ -40,10 +42,13 @@ private:
     QVector<ClipItem> m_items;
     QTableWidget* m_table = nullptr;
     QPushButton* m_copyButton = nullptr;
+    QPushButton* m_pasteButton = nullptr;
     QLabel* m_status = nullptr;
     QWidget* m_dragHandle = nullptr;
     QString m_positionMode = QStringLiteral("mouse");
     QPoint m_dragOffset;
     bool m_dragging = false;
     bool m_canAutoHide = false;
+    bool m_plainPasteEnabled = true;
+    quintptr m_targetWindow = 0;
 };

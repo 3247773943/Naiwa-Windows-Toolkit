@@ -12,6 +12,7 @@
 #include "core/theme.h"
 #include "services/campus.h"
 #include "services/clip_listener.h"
+#include "services/clip_ocr.h"
 #include "services/deep_client.h"
 #include "ui/background_widget.h"
 #include "ui/ball_settings_dialog.h"
@@ -154,6 +155,13 @@ WorkbenchWindow::WorkbenchWindow(Config* config, QWidget* parent)
         applog::warn(QStringLiteral("旧剪贴板导入失败：") + imported.message);
     }
     m_clipListener = new ClipListener(m_clipStore, m_config, this);
+    m_clipOcr = new ClipOcr(m_clipStore, m_config, this);
+    connect(m_clipListener, &ClipListener::imageStored, m_clipOcr, &ClipOcr::enqueue);
+    connect(m_clipOcr, &ClipOcr::finished, this, [this](qint64) {
+        if (m_clipPage != nullptr && m_clipPage->isVisible()) {
+            m_clipPage->reload();
+        }
+    });
     m_clipHotkey = new ClipHotkey(this);
     connect(m_clipHotkey, &ClipHotkey::activated, this, &WorkbenchWindow::showClipboardQuick);
 
@@ -163,6 +171,11 @@ WorkbenchWindow::WorkbenchWindow(Config* config, QWidget* parent)
     buildTray();
     wirePages();
     applyClipboardSettings();
+    m_clipOcr->start();
+    if (m_settingsPage != nullptr) {
+        connect(m_settingsPage, &SettingsPage::clipboardSettingsChanged,
+                m_clipOcr, &ClipOcr::reloadConfig);
+    }
     showDefaultPage();
 
     // 备忘：自动重连的状态只落在校园网页那一行，不弹窗、不抢焦点。
@@ -895,6 +908,7 @@ void WorkbenchWindow::applyClipboardSettings() {
     if (m_clipPopup != nullptr) {
         m_clipPopup->setPositionMode(m_config->getString(QStringLiteral("clipboard.popup_position"),
                                                          QStringLiteral("mouse")));
+        m_clipPopup->setPlainPasteEnabled(m_config->getBool(QStringLiteral("clipboard.plain_text_paste"), true));
     }
 
     const bool enabled = m_config->getBool(QStringLiteral("clipboard.hotkey_enabled"), true);

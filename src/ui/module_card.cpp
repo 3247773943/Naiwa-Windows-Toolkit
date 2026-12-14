@@ -2,6 +2,8 @@
 #include <QHBoxLayout>
 #include "ui/module_card.h"
 
+#include "core/theme.h"
+
 #include "ui/rounded_menu.h"
 
 #include <QApplication>
@@ -30,7 +32,8 @@ ModuleCard::ModuleCard(const QString& title, const QString& description, const Q
     auto* top = new QHBoxLayout;
     auto* dot = new QLabel(this);
     dot->setFixedSize(9, 9);
-    dot->setStyleSheet(QStringLiteral("background:%1;border-radius:4px;").arg(accent.name()));
+    const QColor edge = theme::isDark() ? accent : accent.darker(155);
+    dot->setStyleSheet(QStringLiteral("background:%1;border-radius:4px;").arg(edge.name()));
     top->addWidget(dot);
 
     auto* titleLabel = new QLabel(title, this);
@@ -40,8 +43,8 @@ ModuleCard::ModuleCard(const QString& title, const QString& description, const Q
 
     m_badge = new QLabel(badge, this);
     m_badge->setObjectName(QStringLiteral("Tiny"));
-    m_badge->setStyleSheet(QStringLiteral("color:%1;background:rgba(255,255,255,0.045);"
-                                          "border-radius:8px;padding:2px 8px;").arg(accent.name()));
+    m_badge->setStyleSheet(theme::style(QStringLiteral("color: {accent}; background: {accentSoft};"))
+                               + QStringLiteral("border-radius:8px;padding:2px 8px;"));
     top->addWidget(m_badge);
     layout->addLayout(top);
 

@@ -10,6 +10,7 @@
 #include "core/version.h"
 #include "ui/brand.h"
 #include "ui/page_header.h"
+#include "ui/empty_state.h"
 #include "core/theme.h"
 
 #include <QApplication>
@@ -220,7 +221,7 @@ void SegmentedBar::paintEvent(QPaintEvent* event) {
 
     const qint64 used = m_total - m_free;
     const int percent = static_cast<int>(used * 100 / m_total);
-    p.setPen(theme::palette().text);
+    p.setPen(theme::isDark() ? theme::palette().bg : QColor(Qt::white));
     QFont f = font();
     f.setBold(true);
     f.setPixelSize(13);
@@ -450,6 +451,14 @@ void CleanWindow::buildUi() {
     m_tree->setUniformRowHeights(true);
     m_tree->setMinimumHeight(180);
     listLay->addWidget(m_tree, 1);
+
+    m_emptyState = new EmptyState(QStringLiteral("empty-clean"),
+                                  L("这次没扫到什么可以清的东西"),
+                                  L("C 盘看起来挺干净。可以点「深度追查大目录」看看别的软件占了多少。"),
+                                  QString(), listCard);
+    m_emptyState->setCompact(true);
+    m_emptyState->hide();
+    listLay->addWidget(m_emptyState);
 
     auto* ops = new QHBoxLayout();
     ops->setSpacing(8);
@@ -772,9 +781,10 @@ void CleanWindow::applyJunk(const junkscan::JunkReport& report) {
     m_advice->setPlainText(advice.join(QStringLiteral("\n")));
     m_advice->setToolTip(advice.join(QStringLiteral("\n")));
 
-    m_emptyHint->setVisible(report.items.isEmpty());
-    if (report.items.isEmpty()) {
-        m_emptyHint->setText(L("这次没扫到什么可以清的东西。可以点「深度追查大目录」再看看别的软件占了多少。"));
+    m_emptyHint->hide();
+    if (m_emptyState != nullptr) {
+        m_emptyState->setVisible(report.items.isEmpty());
+        m_tree->setVisible(!report.items.isEmpty());
     }
 
     const QString mode = report.mode == QLatin1String("deep") ? L("深度追查") : L("快扫");

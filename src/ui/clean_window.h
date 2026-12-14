@@ -25,6 +25,7 @@ class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
 class Config;
+class EmptyState;
 
 // 提醒（数据结构）：容量条只吃五个数（总/可用/绿/黄/红），系统与其他由它自己算差值。
 class SegmentedBar : public QWidget {
@@ -115,6 +116,7 @@ private:
     QTableWidget* m_table = nullptr;
     QTreeWidget* m_tree = nullptr;
     QLabel* m_emptyHint = nullptr;
+    EmptyState* m_emptyState = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_selectedLabel = nullptr;
     QProgressBar* m_scanBar = nullptr;

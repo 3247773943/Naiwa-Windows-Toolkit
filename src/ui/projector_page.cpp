@@ -10,6 +10,7 @@
 #include "services/projector/projector_session.h"
 #include "services/projector/window_host.h"
 #include "ui/brand.h"
+#include "ui/empty_state.h"
 #include "ui/projector_guide.h"
 
 #include <QApplication>
@@ -509,6 +510,14 @@ QWidget* ProjectorPage::buildDevicePanel() {
              theme::palette().accentSoft.name(QColor::HexArgb), theme::palette().text.name(),
              theme::palette().surface.name()));
     layout->addWidget(m_deviceList);
+
+    m_deviceEmpty = new EmptyState(QStringLiteral("empty-projector"),
+                                   QStringLiteral("还没有连接到手机"),
+                                   QStringLiteral("插上数据线、在手机上打开 USB 调试，或者切到「无线连接」试试。"),
+                                   QString(), panel);
+    m_deviceEmpty->setCompact(true);
+    m_deviceEmpty->hide();
+    layout->addWidget(m_deviceEmpty);
 
     auto* actionRow = new QHBoxLayout;
     actionRow->setSpacing(8);
@@ -1048,13 +1057,11 @@ void ProjectorPage::populateDevices() {
         item->setToolTip(tip.join(QLatin1Char('\n')));
         if (!device.online()) item->setForeground(theme::palette().faint);
     }
-    if (m_devices.isEmpty()) {
-        auto* item = new QListWidgetItem(QStringLiteral("没有发现设备\n插上数据线后点「刷新」"), m_deviceList);
-        item->setFlags(Qt::NoItemFlags);
-        item->setSizeHint(QSize(0, 58));
-        item->setForeground(theme::palette().faint);
-    }
     m_deviceList->blockSignals(false);
+    if (m_deviceEmpty != nullptr) {
+        m_deviceEmpty->setVisible(m_devices.isEmpty());
+        m_deviceList->setVisible(!m_devices.isEmpty());
+    }
 
     int targetRow = -1;
     for (int i = 0; i < m_devices.size(); ++i) {

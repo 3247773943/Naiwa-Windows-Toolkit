@@ -13,9 +13,10 @@ QVector<Preset> presetsFor(Category category) {
         };
     case Category::Video:
         return {
-            {QStringLiteral("original"), QStringLiteral("原画（保持分辨率）"), 85, 0, 150, 20, 0, false, false},
-            {QStringLiteral("1080p"), QStringLiteral("1080p（V08 提供）"), 85, 0, 150, 23, 1920, false, false},
-            {QStringLiteral("720p"), QStringLiteral("720p（V08 提供）"), 85, 0, 150, 26, 1280, false, false},
+            {QStringLiteral("original"), QStringLiteral("原画（保持分辨率）"), 85, 0, 150, 20, 0, false, false, 0},
+            {QStringLiteral("1080p"), QStringLiteral("1080p"), 85, 0, 150, 23, 1920, false, false, 0},
+            {QStringLiteral("720p"), QStringLiteral("720p"), 85, 0, 150, 26, 1280, false, false, 0},
+            {QStringLiteral("video-100mb"), QStringLiteral("压到 100 MB"), 85, 0, 150, 23, 0, false, false, qint64(100) * 1024 * 1024},
         };
     case Category::Pdf:
         return {

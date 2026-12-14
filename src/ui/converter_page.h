@@ -20,6 +20,8 @@ class QDropEvent;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QRadioButton;
+class QResizeEvent;
 class QSlider;
 class QSpinBox;
 class QTableWidget;
@@ -40,11 +42,13 @@ protected:
     void dragLeaveEvent(QDragLeaveEvent* event) override;
     void dropEvent(QDropEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     void setActive(bool active);
     bool m_active = false;
     bool m_compact = false;
+    QLabel* m_art = nullptr;
 };
 
 class ConverterPage : public QWidget {
@@ -115,6 +119,10 @@ private:
     void refreshPresets();
     void applyPreset(const QString& id);
     void refreshNamePreview();
+    void refreshPdfSplit();
+    bool validatePageRange(bool showHint);
+    qint64 currentImageTargetBytes() const;
+    qint64 currentVideoTargetBytes() const;
 
     void startBatch();
     void launchNext();
@@ -183,6 +191,28 @@ private:
     QSpinBox* m_frameLimitSpin = nullptr;
     QSpinBox* m_gifFpsSpin = nullptr;
     QComboBox* m_dpiCombo = nullptr;
+    QWidget* m_imageTargetRow = nullptr;
+    QCheckBox* m_imageTargetBox = nullptr;
+    QSpinBox* m_imageTargetSpin = nullptr;
+    QComboBox* m_imageTargetUnit = nullptr;
+    QLabel* m_imageTargetHint = nullptr;
+    QWidget* m_videoCompressGroup = nullptr;
+    QComboBox* m_videoPresetCombo = nullptr;
+    QComboBox* m_videoHeightCombo = nullptr;
+    QSlider* m_videoCrfSlider = nullptr;
+    QLabel* m_videoCrfValue = nullptr;
+    QCheckBox* m_videoTargetBox = nullptr;
+    QSpinBox* m_videoTargetSpin = nullptr;
+    QComboBox* m_videoTargetUnit = nullptr;
+    QLabel* m_videoEstimate = nullptr;
+    QWidget* m_pdfSplitGroup = nullptr;
+    QLineEdit* m_pageRangeEdit = nullptr;
+    QLabel* m_pageRangeHint = nullptr;
+    QLabel* m_splitCountLabel = nullptr;
+    QRadioButton* m_splitOneFileRadio = nullptr;
+    QRadioButton* m_splitEachPageRadio = nullptr;
+    QString m_pdfPagePath;
+    int m_pdfPageCount = 0;
 
     QWidget* m_outputPanel = nullptr;
     QLabel* m_outputDirLabel = nullptr;

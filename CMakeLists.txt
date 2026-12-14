@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(NaiwaWorkbench VERSION 1.0.0.3 LANGUAGES CXX)
+project(NaiwaWorkbench VERSION 1.0.0.4 LANGUAGES CXX)
 enable_language(RC)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -62,6 +62,7 @@ qt_add_executable(NaiwaWorkbench WIN32
     src/services/audio_player.cpp
     src/services/junkscan.cpp
     src/services/clip_listener.cpp
+    src/services/clip_ocr.cpp
     src/ui/brand.cpp
     src/ui/nav_icon.cpp
     src/ui/rounded_menu.cpp
@@ -78,6 +79,8 @@ qt_add_executable(NaiwaWorkbench WIN32
     src/ui/converter_page.cpp
     src/ui/page_header.cpp
     src/ui/page_header.h
+    src/ui/empty_state.cpp
+    src/ui/empty_state.h
     src/ui/toast.cpp
     src/ui/toast.h
     src/ui/projector_guide.cpp

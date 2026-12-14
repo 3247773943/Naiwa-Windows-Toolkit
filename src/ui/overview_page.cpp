@@ -125,7 +125,7 @@ OverviewPage::OverviewPage(Config* config, QWidget* parent)
     heroStatus->addWidget(percentCaption);
     m_heroPercent = new QLabel(QStringLiteral("—"), hero);
     m_heroPercent->setAlignment(Qt::AlignRight);
-    m_heroPercent->setStyleSheet(QStringLiteral("font-size:40px;font-weight:700;color:#F5C451;"));
+    m_heroPercent->setStyleSheet(QStringLiteral("font-size:40px;font-weight:700;color:%1;").arg(theme::palette().accent.name()));
     heroStatus->addWidget(m_heroPercent);
     m_heroDetail = makeLabel(QStringLiteral("读取中"), QStringLiteral("Faint"), hero);
     m_heroDetail->setAlignment(Qt::AlignRight);

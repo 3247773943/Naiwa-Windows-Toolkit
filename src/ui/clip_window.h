@@ -7,10 +7,12 @@
 #include <QWidget>
 
 class ClipListener;
+class EmptyState;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QPushButton;
 class QTableWidget;
 class QTimer;
@@ -27,6 +29,7 @@ public:
 
 protected:
     void showEvent(QShowEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void buildUi();
@@ -34,8 +37,12 @@ private:
     ClipItem selectedItem() const;
     void updateButtons();
     void updateStats();
+    void updateOcrPanel();
+    void updateEmptyState(bool empty);
+    void copyOcrText();
 
     void copySelected();
+    void copyPlainSelected();
     void toggleFavorite();
     void togglePin();
     void deleteSelected();
@@ -53,8 +60,12 @@ private:
     QComboBox* m_kind = nullptr;
     QComboBox* m_time = nullptr;
     QTableWidget* m_table = nullptr;
+    EmptyState* m_empty = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_stats = nullptr;
+    QWidget* m_ocrPanel = nullptr;
+    QPlainTextEdit* m_ocrView = nullptr;
+    QPushButton* m_ocrCopy = nullptr;
     QPushButton* m_btnFav = nullptr;
     QPushButton* m_btnPin = nullptr;
     QPushButton* m_btnDelete = nullptr;

@@ -23,6 +23,7 @@ class BallPage;
 class BallSettingsDialog;
 class ClipHotkey;
 class ClipListener;
+class ClipOcr;
 class ClipPopup;
 class ClipStore;
 class ClipWindow;
@@ -125,6 +126,7 @@ private:
     ConverterPage* m_converterPage = nullptr;
     ClipStore* m_clipStore = nullptr;
     ClipListener* m_clipListener = nullptr;
+    ClipOcr* m_clipOcr = nullptr;
     ClipWindow* m_clipPage = nullptr;
     ClipHotkey* m_clipHotkey = nullptr;
     ClipPopup* m_clipPopup = nullptr;

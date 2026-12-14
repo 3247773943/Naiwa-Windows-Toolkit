@@ -132,7 +132,7 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
     auto* privacyText = new QLabel(QStringLiteral("所有功能都在本机运行；只有“连接校园网”和“检查更新”会联网。校园网账号只交给你选择的学校门户，离线放心使用。"),
                                    privacy);
     privacyText->setWordWrap(true);
-    privacyText->setStyleSheet(QStringLiteral("color:#63C98B;font-weight:600;"));
+    privacyText->setStyleSheet(QStringLiteral("color:%1;font-weight:600;").arg(theme::palette().success.name()));
     privacyLayout->addWidget(privacyText);
     layout->addWidget(privacy);
 
@@ -249,10 +249,20 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
     m_hotkeyState->setWordWrap(true);
     clipboardGrid->addWidget(m_hotkeyState, 3, 0, 1, 2);
 
+    m_clipOcr = new QCheckBox(QStringLiteral("自动识别图片里的文字（本机）"), clipboardPanel);
+    clipboardGrid->addLayout(makeRow(QStringLiteral("图片文字"),
+                                     QStringLiteral("只用 Windows 自带的文字识别，图片不出本机；大图会慢一点。"),
+                                     m_clipOcr, clipboardPanel), 4, 0, 1, 2);
+
     m_ballMenu = new QCheckBox(QStringLiteral("在加速球右键菜单显示剪贴板"), clipboardPanel);
     clipboardGrid->addLayout(makeRow(QStringLiteral("加速球入口"),
                                      QStringLiteral("默认开启；勾选后右键奶娃加速球可直接打开小剪切板。"),
-                                     m_ballMenu, clipboardPanel), 4, 0, 1, 2);
+                                     m_ballMenu, clipboardPanel), 5, 0, 1, 2);
+
+    m_clipPlain = new QCheckBox(QStringLiteral("允许纯文本粘贴"), clipboardPanel);
+    clipboardGrid->addLayout(makeRow(QStringLiteral("纯文本粘贴"),
+                                     QStringLiteral("默认开启；关掉后只复制文字，不会替你按 Ctrl+V。"),
+                                     m_clipPlain, clipboardPanel), 6, 0, 1, 2);
     clipboardLayout->addLayout(clipboardGrid);
     layout->addWidget(clipboardPanel);
 
@@ -291,7 +301,7 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
     aboutLayout->addWidget(aboutTitle);
 
     auto* appName = new QLabel(QStringLiteral("奶娃工作台 · Naiwa Workbench"), about);
-    appName->setStyleSheet(QStringLiteral("font-size:18px;font-weight:700;color:#F5C451;"));
+    appName->setStyleSheet(QStringLiteral("font-size:18px;font-weight:700;color:%1;").arg(theme::palette().accent.name()));
     aboutLayout->addWidget(appName);
 
     auto* version = new QLabel(
@@ -401,6 +411,26 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
     });
 
     connect(m_clipMax, &QSpinBox::valueChanged, this, [this](int) { applyClipLimit(); });
+    connect(m_clipOcr, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_syncing) {
+            return;
+        }
+        m_config->set(QStringLiteral("clipboard.ocr_images"), on);
+        m_config->save();
+        m_hint->setText(on ? QStringLiteral("图片文字识别已打开，新复制的图片会慢慢识别。")
+                           : QStringLiteral("图片文字识别已关闭，已识别的内容还留着。"));
+        emit clipboardSettingsChanged();
+    });
+    connect(m_clipPlain, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_syncing) {
+            return;
+        }
+        m_config->set(QStringLiteral("clipboard.plain_text_paste"), on);
+        m_config->save();
+        m_hint->setText(on ? QStringLiteral("纯文本粘贴已打开，点按钮会顺手按 Ctrl+V。")
+                           : QStringLiteral("纯文本粘贴已关闭，只复制文字。") );
+        emit clipboardSettingsChanged();
+    });
     connect(m_hotkeyMode, &QComboBox::currentIndexChanged, this, [this](int) { saveHotkey(); });
     connect(m_ballMenu, &QCheckBox::toggled, this, [this](bool on) {
         if (m_syncing) {
@@ -573,7 +603,9 @@ void SettingsPage::refresh() {
     const int hotkeyMode = m_hotkeyMode->findData(
         m_config->getBool(QStringLiteral("clipboard.hotkey_enabled"), true));
     m_hotkeyMode->setCurrentIndex(hotkeyMode >= 0 ? hotkeyMode : 0);
+    m_clipOcr->setChecked(m_config->getBool(QStringLiteral("clipboard.ocr_images"), true));
     m_ballMenu->setChecked(m_config->getBool(QStringLiteral("clipboard.ball_menu"), true));
+    m_clipPlain->setChecked(m_config->getBool(QStringLiteral("clipboard.plain_text_paste"), true));
     m_hotkeyEdit->setKeySequence(QKeySequence::fromString(
         m_config->getString(QStringLiteral("clipboard.hotkey"), QStringLiteral("Ctrl+Alt+V")),
         QKeySequence::PortableText));

@@ -24,6 +24,7 @@ struct ClipItem {
     QString imagePath;
     QString thumbPath;
     QString filesJson;
+    QString ocrText;  // 图片里识别出来的文字，没有就是空
 
     bool isImage() const { return kind == QLatin1String("image"); }
     bool isFiles() const { return kind == QLatin1String("files"); }
@@ -51,9 +52,16 @@ public:
     int maxItems() const { return m_maxItems; }
 
     QPair<bool, QString> addText(const QString& text, const QString& sourceApp);
+    // 插入或刷新图片；insertedId 拿回这一条记录的 id（重复图片返回旧 id），方便排 OCR。
     QPair<bool, QString> addImage(const QByteArray& png, int width, int height,
-                                  const QString& sourceApp, const QByteArray& thumb = QByteArray());
+                                  const QString& sourceApp, const QByteArray& thumb = QByteArray(),
+                                  qint64* insertedId = nullptr);
     QPair<bool, QString> addFiles(const QStringList& paths, const QString& sourceApp);
+
+    // 图片 OCR 结果：一张图一行，文本和语言都存下来供搜索；空字符串也存，避免每次启动重跑。
+    bool setOcrText(qint64 id, const QString& text, const QString& lang);
+    QString ocrText(qint64 id) const;
+    QVector<qint64> itemsNeedingOcr(int limit = 50) const;
 
     QVector<ClipItem> query(const QString& keyword, bool onlyFavorite, bool onlySensitive,
                             const QString& sourceApp, const QString& kind, int sinceDays,
@@ -73,6 +81,7 @@ private:
     bool open();
     void migrate();
     int prune();
+    void cleanupOcr();
     void dropFiles(const QStringList& paths);
     void close();
 

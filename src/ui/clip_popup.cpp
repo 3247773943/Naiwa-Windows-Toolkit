@@ -4,6 +4,7 @@
 #include "core/theme.h"
 #include "services/clip_listener.h"
 #include "ui/clip_actions.h"
+#include "ui/toast.h"
 
 #include "core/log.h"
 
@@ -15,6 +16,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -87,6 +89,10 @@ ClipPopup::ClipPopup(ClipStore* store, ClipListener* listener, QWidget* parent)
     m_copyButton->setObjectName(QStringLiteral("Primary"));
     m_copyButton->setCursor(Qt::PointingHandCursor);
     buttons->addWidget(m_copyButton);
+    m_pasteButton = new QPushButton(QStringLiteral("纯文本粘贴"), panel);
+    m_pasteButton->setObjectName(QStringLiteral("Ghost"));
+    m_pasteButton->setCursor(Qt::PointingHandCursor);
+    buttons->addWidget(m_pasteButton);
     auto* openButton = new QPushButton(QStringLiteral("打开完整剪贴板"), panel);
     openButton->setObjectName(QStringLiteral("Ghost"));
     openButton->setCursor(Qt::PointingHandCursor);
@@ -106,6 +112,28 @@ ClipPopup::ClipPopup(ClipStore* store, ClipListener* listener, QWidget* parent)
     connect(m_table, &QTableWidget::cellActivated, this, [this](int, int) { copyCurrent(); });
     connect(m_table, &QTableWidget::itemSelectionChanged, this, &ClipPopup::updateButtons);
     connect(m_copyButton, &QPushButton::clicked, this, &ClipPopup::copyCurrent);
+    connect(m_pasteButton, &QPushButton::clicked, this, &ClipPopup::pasteCurrent);
+    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_table, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QTableWidgetItem* hit = m_table->itemAt(pos);
+        if (hit != nullptr) {
+            m_table->selectRow(hit->row());
+        }
+        const int row = m_table->currentRow();
+        const bool text = row >= 0 && row < m_items.size() && !m_items.at(row).isImage()
+                          && !m_items.at(row).isFiles();
+        QMenu menu(this);
+        QAction* copy = menu.addAction(QStringLiteral("复制选中"));
+        copy->setEnabled(row >= 0 && row < m_items.size());
+        QAction* plain = menu.addAction(QStringLiteral("纯文本粘贴"));
+        plain->setEnabled(m_plainPasteEnabled && text);
+        QAction* chosen = menu.exec(m_table->viewport()->mapToGlobal(pos));
+        if (chosen == copy) {
+            copyCurrent();
+        } else if (chosen == plain) {
+            pasteCurrent();
+        }
+    });
     connect(openButton, &QPushButton::clicked, this, [this] {
         hide();
         emit openFullRequested();
@@ -148,6 +176,11 @@ bool ClipPopup::eventFilter(QObject* watched, QEvent* event) {
 
 void ClipPopup::popupNearCursor() {
     reload();
+#ifdef Q_OS_WIN
+    if (!isVisible()) {
+        m_targetWindow = reinterpret_cast<quintptr>(GetForegroundWindow());
+    }
+#endif
     const QPoint cursor = QCursor::pos();
     QScreen* screen = QGuiApplication::screenAt(cursor);
     if (screen == nullptr) {
@@ -212,10 +245,26 @@ void ClipPopup::reload() {
     updateButtons();
 }
 
+void ClipPopup::setPlainPasteEnabled(bool enabled) {
+    m_plainPasteEnabled = enabled;
+    if (m_pasteButton != nullptr) {
+        m_pasteButton->setVisible(enabled);
+    }
+}
+
 void ClipPopup::updateButtons() {
     const bool hasSelection = m_table->currentRow() >= 0 && m_table->currentRow() < m_items.size();
     if (m_copyButton != nullptr) {
         m_copyButton->setEnabled(hasSelection);
+    }
+    if (m_pasteButton != nullptr) {
+        bool text = false;
+        if (hasSelection) {
+            const ClipItem& item = m_items.at(m_table->currentRow());
+            text = !item.isImage() && !item.isFiles();
+        }
+        m_pasteButton->setVisible(m_plainPasteEnabled);
+        m_pasteButton->setEnabled(text);
     }
 }
 
@@ -230,6 +279,26 @@ void ClipPopup::copyCurrent() {
         return;
     }
     hide();
+}
+
+void ClipPopup::pasteCurrent() {
+    const int row = m_table->currentRow();
+    if (row < 0 || row >= m_items.size()) {
+        return;
+    }
+    bool pasted = false;
+    QString message;
+    if (!clip_actions::pastePlainText(m_items.at(row), m_listener, this, m_targetWindow, &pasted, &message)) {
+        m_status->setText(message);
+        return;
+    }
+    hide();
+    QWidget* host = parentWidget();
+    if (host != nullptr && host->isVisible()) {
+        Toast::notify(host, message, pasted ? Toast::Success : Toast::Warning, 3200);
+    } else {
+        m_status->setText(message);
+    }
 }
 
 void ClipPopup::showEvent(QShowEvent* event) {

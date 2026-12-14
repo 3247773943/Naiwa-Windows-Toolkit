@@ -39,6 +39,8 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QPixmap>
+#include <QResizeEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontMetrics>
@@ -53,6 +55,7 @@
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QRadioButton>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScrollArea>
@@ -122,6 +125,7 @@ bool isTextDocument(const QString& path) {
 
 QString targetDisplayName(const QString& target) {
     if (target == QStringLiteral("pdf")) return QStringLiteral("合并成 PDF");
+    if (target == QStringLiteral("pdf-split")) return QStringLiteral("PDF 按页拆分 / 抽页");
     if (target == QStringLiteral("extract")) return QStringLiteral("解压到文件夹");
     return convert::FormatRegistry::targetLabel(target);
 }
@@ -185,6 +189,8 @@ ConversionResult runJob(const ConversionJob& job) {
     case Operation::ImagesToPdf:
     case Operation::MergePdf:
         return PdfEngine::mergeToPdf(job);
+    case Operation::SplitPdf:
+        return PdfEngine::splitPdf(job, job.options.pdfPages, job.options.pdfSplitOneFile);
     case Operation::ToPdf: {
         ConversionResult result;
         if (isTextDocument(job.inputPath)) {
@@ -1182,6 +1188,18 @@ ConverterDropArea::ConverterDropArea(QWidget* parent) : QFrame(parent) {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(18, 16, 18, 16);
     layout->setSpacing(8);
+    m_art = new QLabel(this);
+    m_art->setObjectName(QStringLiteral("dropArt"));
+    m_art->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_art->setFixedSize(120, 88);
+    QPixmap art(QStringLiteral(":/empty/empty-convert@2x.png"));
+    if (art.isNull()) art.load(QStringLiteral(":/empty/empty-convert.png"));
+    if (!art.isNull()) {
+        QPixmap scaled = art.scaled(240, 176, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        scaled.setDevicePixelRatio(2.0);
+        m_art->setPixmap(scaled);
+    }
+    m_art->hide();
     auto* icon = new QLabel(QStringLiteral("＋"));
     icon->setObjectName(QStringLiteral("dropIcon"));
     icon->setAlignment(Qt::AlignCenter);
@@ -1225,8 +1243,18 @@ void ConverterDropArea::setCompact(bool compact) {
                                : QStringLiteral("把文件拖到这里"));
     }
     if (auto* hint = findChild<QLabel*>(QStringLiteral("dropHint"))) hint->setVisible(!compact);
+    if (m_art != nullptr) {
+        m_art->setVisible(!compact && window() != nullptr && window()->height() >= 700);
+    }
     setMinimumHeight(compact ? 84 : 148);
     setMaximumHeight(compact ? 84 : 16777215);
+}
+
+void ConverterDropArea::resizeEvent(QResizeEvent* event) {
+    QFrame::resizeEvent(event);
+    if (m_art == nullptr) return;
+    m_art->move(width() - m_art->width() - 14, 10);
+    m_art->setVisible(!m_compact && window() != nullptr && window()->height() >= 700);
 }
 
 void ConverterDropArea::setActive(bool active) {
@@ -1511,6 +1539,32 @@ QWidget* ConverterPage::buildSettingsPanel() {
     m_sizeCombo->addItem(QStringLiteral("最长边 1920 px"), 1920);
     m_sizeCombo->addItem(QStringLiteral("最长边 3840 px"), 3840);
     imageLayout->addWidget(labeledRow(QStringLiteral("缩放"), m_sizeCombo));
+    m_imageTargetRow = new QWidget;
+    auto* imageTargetLayout = new QHBoxLayout(m_imageTargetRow);
+    imageTargetLayout->setContentsMargins(94, 0, 0, 0);
+    imageTargetLayout->setSpacing(8);
+    m_imageTargetBox = new QCheckBox(QStringLiteral("压到指定大小"));
+    m_imageTargetSpin = new QSpinBox;
+    m_imageTargetSpin->setRange(10, 10240);
+    m_imageTargetSpin->setValue(200);
+    m_imageTargetSpin->setFixedWidth(92);
+    m_imageTargetUnit = new QComboBox;
+    m_imageTargetUnit->addItem(QStringLiteral("KB"), 1024LL);
+    m_imageTargetUnit->addItem(QStringLiteral("MB"), 1024LL * 1024LL);
+    m_imageTargetUnit->setFixedWidth(72);
+    m_imageTargetSpin->setEnabled(false);
+    m_imageTargetUnit->setEnabled(false);
+    imageTargetLayout->addWidget(m_imageTargetBox);
+    imageTargetLayout->addWidget(m_imageTargetSpin);
+    imageTargetLayout->addWidget(m_imageTargetUnit);
+    imageTargetLayout->addStretch();
+    imageLayout->addWidget(m_imageTargetRow);
+    m_imageTargetHint = new QLabel;
+    m_imageTargetHint->setWordWrap(true);
+    m_imageTargetHint->setContentsMargins(94, 0, 0, 0);
+    m_imageTargetHint->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(p.muted.name()));
+    m_imageTargetHint->setVisible(false);
+    imageLayout->addWidget(m_imageTargetHint);
     m_stripBox = new QCheckBox(QStringLiteral("去掉照片里的位置等元数据"));
     m_stripBox->setChecked(true);
     auto* stripRow = new QWidget;
@@ -1572,6 +1626,55 @@ QWidget* ConverterPage::buildSettingsPanel() {
     fpsLayout->addWidget(m_gifFpsSpin);
     fpsLayout->addStretch();
     videoLayout->addWidget(m_gifFpsRow);
+    m_videoCompressGroup = new QWidget;
+    auto* compressLayout = new QVBoxLayout(m_videoCompressGroup);
+    compressLayout->setContentsMargins(0, 0, 0, 0);
+    compressLayout->setSpacing(8);
+    m_videoHeightCombo = new QComboBox;
+    m_videoHeightCombo->addItem(QStringLiteral("原画（不缩放）"), 0);
+    m_videoHeightCombo->addItem(QStringLiteral("最长边 1080"), 1080);
+    m_videoHeightCombo->addItem(QStringLiteral("最长边 720"), 720);
+    m_videoHeightCombo->addItem(QStringLiteral("最长边 480"), 480);
+    compressLayout->addWidget(labeledRow(QStringLiteral("最长边"), m_videoHeightCombo));
+    auto* crfRow = new QWidget;
+    auto* crfLayout = new QHBoxLayout(crfRow);
+    crfLayout->setContentsMargins(0, 0, 0, 0);
+    crfLayout->setSpacing(10);
+    auto* crfLabel = new QLabel(QStringLiteral("清晰度"));
+    crfLabel->setFixedWidth(84);
+    crfLabel->setStyleSheet(QStringLiteral("color:%1;").arg(p.muted.name()));
+    m_videoCrfSlider = new QSlider(Qt::Horizontal);
+    m_videoCrfSlider->setRange(18, 32);
+    m_videoCrfSlider->setValue(23);
+    m_videoCrfValue = new QLabel(QStringLiteral("23"));
+    m_videoCrfValue->setFixedWidth(42);
+    m_videoCrfValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    crfLayout->addWidget(crfLabel);
+    crfLayout->addWidget(m_videoCrfSlider, 1);
+    crfLayout->addWidget(m_videoCrfValue);
+    compressLayout->addWidget(crfRow);
+    auto* videoTargetRow = new QWidget;
+    auto* videoTargetLayout = new QHBoxLayout(videoTargetRow);
+    videoTargetLayout->setContentsMargins(94, 0, 0, 0);
+    videoTargetLayout->setSpacing(8);
+    m_videoTargetBox = new QCheckBox(QStringLiteral("压到指定大小"));
+    m_videoTargetSpin = new QSpinBox;
+    m_videoTargetSpin->setRange(1, 10240);
+    m_videoTargetSpin->setValue(100);
+    m_videoTargetSpin->setFixedWidth(92);
+    m_videoTargetSpin->setSuffix(QStringLiteral(" MB"));
+    m_videoTargetSpin->setEnabled(false);
+    videoTargetLayout->addWidget(m_videoTargetBox);
+    videoTargetLayout->addWidget(m_videoTargetSpin);
+    videoTargetLayout->addStretch();
+    compressLayout->addWidget(videoTargetRow);
+    m_videoEstimate = new QLabel;
+    m_videoEstimate->setWordWrap(true);
+    m_videoEstimate->setContentsMargins(94, 0, 0, 0);
+    m_videoEstimate->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(p.muted.name()));
+    m_videoEstimate->setText(QStringLiteral("CRF 越小越清晰、文件越大；压到指定大小时优先保证体积。"));
+    compressLayout->addWidget(m_videoEstimate);
+    videoLayout->addWidget(m_videoCompressGroup);
     auto* videoNote = new QLabel(QStringLiteral("每个视频输出到同名子文件夹，帧图从 001 开始；只处理第一条音轨，不保留字幕。"));
     videoNote->setWordWrap(true);
     videoNote->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(p.muted.name()));
@@ -1609,6 +1712,52 @@ QWidget* ConverterPage::buildSettingsPanel() {
     officeLayout->addWidget(officeButton);
     pdfLayout->addWidget(m_officeNote);
     layout->addWidget(m_pdfGroup);
+
+    m_pdfSplitGroup = new QWidget;
+    auto* splitLayout = new QVBoxLayout(m_pdfSplitGroup);
+    splitLayout->setContentsMargins(0, 0, 0, 0);
+    splitLayout->setSpacing(8);
+    auto* rangeRow = new QWidget;
+    auto* rangeLayout = new QHBoxLayout(rangeRow);
+    rangeLayout->setContentsMargins(0, 0, 0, 0);
+    rangeLayout->setSpacing(10);
+    auto* rangeLabel = new QLabel(QStringLiteral("页码"));
+    rangeLabel->setFixedWidth(84);
+    rangeLabel->setStyleSheet(QStringLiteral("color:%1;").arg(p.muted.name()));
+    m_pageRangeEdit = new QLineEdit;
+    m_pageRangeEdit->setMinimumWidth(220);
+    m_pageRangeEdit->setMinimumHeight(theme::BTN_HEIGHT_MD);
+    m_pageRangeEdit->setPlaceholderText(QStringLiteral("留空 = 全部页，比如 1-3,5"));
+    m_pageRangeEdit->setToolTip(QStringLiteral("从 1 开始数，支持 1-3,5 这种写法。"));
+    rangeLayout->addWidget(rangeLabel);
+    rangeLayout->addWidget(m_pageRangeEdit);
+    rangeLayout->addStretch();
+    splitLayout->addWidget(rangeRow);
+    m_pageRangeHint = new QLabel;
+    m_pageRangeHint->setWordWrap(true);
+    m_pageRangeHint->setContentsMargins(94, 0, 0, 0);
+    m_pageRangeHint->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(p.muted.name()));
+    splitLayout->addWidget(m_pageRangeHint);
+    auto* modeRow = new QWidget;
+    auto* modeLayout = new QHBoxLayout(modeRow);
+    modeLayout->setContentsMargins(94, 0, 0, 0);
+    modeLayout->setSpacing(16);
+    m_splitOneFileRadio = new QRadioButton(QStringLiteral("抽成一个 PDF"));
+    m_splitEachPageRadio = new QRadioButton(QStringLiteral("每页一个 PDF"));
+    m_splitEachPageRadio->setChecked(true);
+    modeLayout->addWidget(m_splitOneFileRadio);
+    modeLayout->addWidget(m_splitEachPageRadio);
+    modeLayout->addStretch();
+    splitLayout->addWidget(modeRow);
+    m_splitCountLabel = new QLabel;
+    m_splitCountLabel->setContentsMargins(94, 0, 0, 0);
+    m_splitCountLabel->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(p.muted.name()));
+    splitLayout->addWidget(m_splitCountLabel);
+    auto* splitNote = new QLabel(QStringLiteral("拆分会重新写一份 PDF，原文件不动。没有 qpdf 时不能拆，开始转换前会提示去插件中心装。"));
+    splitNote->setWordWrap(true);
+    splitNote->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(p.muted.name()));
+    splitLayout->addWidget(splitNote);
+    layout->addWidget(m_pdfSplitGroup);
 
     m_pdfImageGroup = new QWidget;
     auto* imageExportLayout = new QVBoxLayout(m_pdfImageGroup);
@@ -1657,6 +1806,36 @@ QWidget* ConverterPage::buildSettingsPanel() {
     connect(m_frameLimitSpin, &QSpinBox::valueChanged, this, [this](int) { if (!m_loading) saveSettings(); });
     connect(m_gifFpsSpin, &QSpinBox::valueChanged, this, [this](int) { if (!m_loading) saveSettings(); });
     connect(m_dpiCombo, &QComboBox::currentIndexChanged, this, [this](int) { if (!m_loading) saveSettings(); });
+    connect(m_imageTargetBox, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_imageTargetSpin != nullptr) m_imageTargetSpin->setEnabled(on);
+        if (m_imageTargetUnit != nullptr) m_imageTargetUnit->setEnabled(on);
+        if (m_imageTargetHint != nullptr) {
+            m_imageTargetHint->setVisible(on);
+            if (on) m_imageTargetHint->setText(QStringLiteral("质量会自动往下试，最多再小一点，不会超过你选的最长边。"));
+        }
+        if (!m_loading) saveSettings();
+    });
+    connect(m_imageTargetSpin, &QSpinBox::valueChanged, this, [this](int) { if (!m_loading) saveSettings(); });
+    connect(m_imageTargetUnit, &QComboBox::currentIndexChanged, this, [this](int) { if (!m_loading) saveSettings(); });
+    connect(m_videoHeightCombo, &QComboBox::currentIndexChanged, this, [this](int) { if (!m_loading) saveSettings(); });
+    connect(m_videoCrfSlider, &QSlider::valueChanged, this, [this](int value) {
+        if (m_videoCrfValue != nullptr) m_videoCrfValue->setText(QString::number(value));
+        if (!m_loading) saveSettings();
+    });
+    connect(m_videoTargetBox, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_videoTargetSpin != nullptr) m_videoTargetSpin->setEnabled(on);
+        if (m_videoCrfSlider != nullptr) m_videoCrfSlider->setEnabled(!on);
+        if (m_videoEstimate != nullptr) {
+            m_videoEstimate->setText(on
+                                         ? QStringLiteral("会按时长算码率，音频 128 kbps；压得比 5 MB 还小时画面可能糊，但不会拦你。")
+                                         : QStringLiteral("CRF 越小越清晰、文件越大；压到指定大小时优先保证体积。"));
+        }
+        if (!m_loading) saveSettings();
+    });
+    connect(m_videoTargetSpin, &QSpinBox::valueChanged, this, [this](int) { if (!m_loading) saveSettings(); });
+    connect(m_pageRangeEdit, &QLineEdit::editingFinished, this, [this] { validatePageRange(true); });
+    connect(m_splitOneFileRadio, &QRadioButton::toggled, this, [this](bool) { validatePageRange(false); });
+    connect(m_splitEachPageRadio, &QRadioButton::toggled, this, [this](bool) { validatePageRange(false); });
 
     applyTargetSettings(QString());
     return card;
@@ -2288,15 +2467,6 @@ void ConverterPage::refreshPresets() {
     for (const convert::Preset& preset : list) {
         m_presetCombo->addItem(preset.label, preset.id);
     }
-    // 1080p/720p 要等 V08 的视频压缩参数，先放出来但选不了。
-    if (auto* model = qobject_cast<QStandardItemModel*>(m_presetCombo->model())) {
-        for (int i = 0; i < m_presetCombo->count(); ++i) {
-            const QString id = m_presetCombo->itemData(i).toString();
-            if (id == QStringLiteral("1080p") || id == QStringLiteral("720p")) {
-                if (QStandardItem* item = model->item(i)) item->setEnabled(false);
-            }
-        }
-    }
     const QString saved = m_config->getString(QStringLiteral("convert.presets.%1").arg(key),
                                               convert::defaultPresetId(category));
     int index = m_presetCombo->findData(saved);
@@ -2334,6 +2504,22 @@ void ConverterPage::applyPreset(const QString& id) {
         const int index = m_dpiCombo->findData(preset.dpi);
         if (index >= 0) m_dpiCombo->setCurrentIndex(index);
     }
+    if (m_videoHeightCombo != nullptr) {
+        const int index = m_videoHeightCombo->findData(preset.videoMaxHeight);
+        m_videoHeightCombo->setCurrentIndex(index >= 0 ? index : 0);
+    }
+    if (m_videoCrfSlider != nullptr) {
+        m_videoCrfSlider->setValue(qBound(18, preset.videoCrf, 32));
+        if (m_videoCrfValue != nullptr) m_videoCrfValue->setText(QString::number(m_videoCrfSlider->value()));
+    }
+    if (m_videoTargetBox != nullptr) {
+        m_videoTargetBox->setChecked(preset.videoTargetBytes > 0);
+        if (m_videoTargetSpin != nullptr) {
+            m_videoTargetSpin->setValue(preset.videoTargetBytes > 0
+                                            ? qMax(1, int(preset.videoTargetBytes / (1024 * 1024)))
+                                            : 100);
+        }
+    }
     if (m_presetExample != nullptr) {
         m_presetExample->setText(preset.qpdfPreferred ? QStringLiteral("合并时优先无损")
                                                       : QStringLiteral("已套用"));
@@ -2369,6 +2555,8 @@ void ConverterPage::applyTargetSettings(const QString& target) {
     m_pdfGroup->setVisible(false);
     m_pdfImageGroup->setVisible(false);
     m_archiveGroup->setVisible(false);
+    if (m_videoCompressGroup != nullptr) m_videoCompressGroup->setVisible(false);
+    if (m_pdfSplitGroup != nullptr) m_pdfSplitGroup->setVisible(false);
     refreshPresets();
     if (target.isEmpty()) return;
 
@@ -2376,6 +2564,7 @@ void ConverterPage::applyTargetSettings(const QString& target) {
     const bool frameTarget = convert::FormatRegistry::isFrameTarget(target);
     const bool archiveTarget = target == QStringLiteral("extract");
     const bool pdfTarget = target == QStringLiteral("pdf");
+    const bool splitTarget = target == QStringLiteral("pdf-split");
     bool rasterExport = false;
     if (target == QStringLiteral("png") || target == QStringLiteral("jpg")) {
         for (const Item& item : m_items) {
@@ -2387,6 +2576,22 @@ void ConverterPage::applyTargetSettings(const QString& target) {
         m_pdfImageGroup->setVisible(true);
     } else if (imageTarget) {
         m_imageGroup->setVisible(true);
+        const bool lossy = target == QStringLiteral("jpg") || target == QStringLiteral("jpeg")
+                           || target == QStringLiteral("webp");
+        if (m_imageTargetRow != nullptr) {
+            m_imageTargetBox->setEnabled(lossy);
+            const bool wantSize = lossy && m_imageTargetBox->isChecked();
+            m_imageTargetSpin->setEnabled(wantSize);
+            m_imageTargetUnit->setEnabled(wantSize);
+            m_imageTargetHint->setVisible(!lossy || m_imageTargetBox->isChecked());
+            if (!lossy) {
+                m_imageTargetHint->setText(QStringLiteral("PNG 是无损格式，压不到指定大小，请选 JPG 或 WebP。"));
+            } else if (m_imageTargetBox->isChecked()) {
+                m_imageTargetHint->setText(QStringLiteral("质量会自动往下试，最多再小一点，不会超过你选的最长边。"));
+            } else {
+                m_imageTargetHint->clear();
+            }
+        }
         if (m_backgroundCombo != nullptr) {
             m_backgroundCombo->setEnabled(target == QStringLiteral("jpg") || target == QStringLiteral("jpeg")
                                           || target == QStringLiteral("bmp"));
@@ -2404,6 +2609,7 @@ void ConverterPage::applyTargetSettings(const QString& target) {
     } else if (target == QStringLiteral("mp4") || target == QStringLiteral("webm")
                || target == QStringLiteral("mkv")) {
         m_videoGroup->setVisible(true);
+        if (m_videoCompressGroup != nullptr) m_videoCompressGroup->setVisible(true);
         if (m_frameIntervalRow != nullptr) m_frameIntervalRow->setVisible(false);
         if (m_frameLimitRow != nullptr) m_frameLimitRow->setVisible(false);
         if (m_gifFpsRow != nullptr) m_gifFpsRow->setVisible(false);
@@ -2413,11 +2619,92 @@ void ConverterPage::applyTargetSettings(const QString& target) {
         m_audioGroup->setVisible(true);
     } else if (pdfTarget) {
         m_pdfGroup->setVisible(true);
+    } else if (splitTarget) {
+        m_pdfSplitGroup->setVisible(true);
+        refreshPdfSplit();
     } else if (archiveTarget) {
         m_archiveGroup->setVisible(true);
     } else if (target == QStringLiteral("png") || target == QStringLiteral("jpg")) {
         m_pdfImageGroup->setVisible(true);
     }
+}
+
+void ConverterPage::refreshPdfSplit() {
+    if (m_pdfSplitGroup == nullptr) return;
+    m_pdfPagePath.clear();
+    m_pdfPageCount = 0;
+    for (const Item& item : m_items) {
+        if (!item.parentId.isEmpty()) continue;
+        if (!itemParticipates(item, QStringLiteral("pdf-split"))) continue;
+        if (item.category == Category::Pdf) {
+            m_pdfPagePath = item.path;
+            break;
+        }
+    }
+    if (!m_pdfPagePath.isEmpty()) {
+        QString error;
+        m_pdfPageCount = convert::PdfRender::pageCount(m_pdfPagePath, &error);
+    }
+    validatePageRange(false);
+}
+
+bool ConverterPage::validatePageRange(bool showError) {
+    if (m_pageRangeEdit == nullptr || m_splitCountLabel == nullptr) return true;
+    const QString text = m_pageRangeEdit->text().trimmed();
+    if (text.isEmpty()) {
+        m_pageRangeEdit->setStyleSheet(QString());
+        if (m_pageRangeHint != nullptr) {
+            m_pageRangeHint->setText(m_pdfPageCount > 0
+                                         ? QStringLiteral("留空就是全部 %1 页。").arg(m_pdfPageCount)
+                                         : QStringLiteral("留空就是全部页。"));
+        }
+        m_splitCountLabel->setText(QString());
+        return true;
+    }
+    if (m_pdfPageCount <= 0) {
+        m_pageRangeEdit->setStyleSheet(QString());
+        if (m_pageRangeHint != nullptr) {
+            m_pageRangeHint->setText(QStringLiteral("页数要等开始转换时再确认。"));
+        }
+        m_splitCountLabel->clear();
+        return true;
+    }
+    QVector<int> pages;
+    QString error;
+    QString warning;
+    if (!convert::PdfEngine::parsePageRanges(text, m_pdfPageCount, &pages, &error, &warning)) {
+        if (m_pageRangeHint != nullptr) m_pageRangeHint->setText(error);
+        if (showError) {
+            m_pageRangeEdit->setStyleSheet(QStringLiteral("QLineEdit{border:1px solid %1;border-radius:8px;}")
+                                               .arg(theme::palette().danger.name()));
+        }
+        m_splitCountLabel->clear();
+        return false;
+    }
+    m_pageRangeEdit->setStyleSheet(QString());
+    if (m_pageRangeHint != nullptr) {
+        if (!warning.isEmpty()) m_pageRangeHint->setText(warning);
+        else m_pageRangeHint->setText(QStringLiteral("这个 PDF 共 %1 页。").arg(m_pdfPageCount));
+    }
+    const bool one = m_splitOneFileRadio == nullptr || m_splitOneFileRadio->isChecked();
+    m_splitCountLabel->setText(one
+                                   ? QStringLiteral("会输出 1 个 PDF，共 %1 页。").arg(pages.size())
+                                   : QStringLiteral("会输出 %1 个 PDF，每个 1 页。").arg(pages.size()));
+    return true;
+}
+
+qint64 ConverterPage::currentImageTargetBytes() const {
+    if (m_imageTargetBox == nullptr || !m_imageTargetBox->isChecked()) return 0;
+    if (m_imageTargetBox->isEnabled() == false) return 0;
+    if (m_imageTargetSpin == nullptr || m_imageTargetUnit == nullptr) return 0;
+    const qint64 unit = m_imageTargetUnit->currentData().toLongLong();
+    return qint64(m_imageTargetSpin->value()) * qMax<qint64>(1, unit);
+}
+
+qint64 ConverterPage::currentVideoTargetBytes() const {
+    if (m_videoTargetBox == nullptr || !m_videoTargetBox->isChecked()) return 0;
+    if (m_videoTargetSpin == nullptr) return 0;
+    return qint64(m_videoTargetSpin->value()) * 1024 * 1024;
 }
 
 void ConverterPage::refreshQueue() {
@@ -2803,6 +3090,11 @@ ConversionJob ConverterPage::buildJobForItem(const Item& item, const QString& ta
     const QString outputDir = job.options.outputDir;
     const QString extension = convert::FormatRegistry::outputExtension(target);
     const QString nameTemplate = m_nameTemplateEdit != nullptr ? m_nameTemplateEdit->text() : QString();
+    job.options.nameTemplate = nameTemplate;
+    job.options.targetBytes = currentImageTargetBytes();
+    job.options.videoMaxHeight = m_videoHeightCombo != nullptr ? m_videoHeightCombo->currentData().toInt() : 0;
+    job.options.videoCrf = m_videoCrfSlider != nullptr ? m_videoCrfSlider->value() : 0;
+    job.options.videoTargetBytes = currentVideoTargetBytes();
     const QString baseName = QFileInfo(item.path).completeBaseName();
     if (item.category == Category::Image) {
         job.outputPath = convert::OutputNaming::outputPath(item.path, extension, outputDir,
@@ -2814,8 +3106,24 @@ ConversionJob ConverterPage::buildJobForItem(const Item& item, const QString& ta
         job.outputPath = convert::OutputNaming::outputPath(item.path, extension, outputDir,
                                                            nameTemplate, index, total);
     } else if (item.category == Category::Pdf) {
-        job.outputPath = convert::OutputNaming::uniquePath(QDir(outputDir).filePath(baseName));
-        job.operation = convert::Operation::ExportImages;
+        if (target == QStringLiteral("pdf-split")) {
+            job.operation = convert::Operation::SplitPdf;
+            job.options.pdfSplitOneFile = m_splitOneFileRadio == nullptr || m_splitOneFileRadio->isChecked();
+            QString rangeError;
+            QString pageCountError;
+            const int pageCount = convert::PdfRender::pageCount(item.path, &pageCountError);
+            if (pageCount > 0) {
+                convert::PdfEngine::parsePageRanges(m_pageRangeEdit != nullptr ? m_pageRangeEdit->text() : QString(),
+                                                    pageCount, &job.options.pdfPages, &rangeError);
+            }
+            if (job.options.pdfSplitOneFile) {
+                job.outputPath = convert::OutputNaming::outputPath(item.path, QStringLiteral("pdf"), outputDir,
+                                                                   nameTemplate, 1, 1);
+            }
+        } else {
+            job.outputPath = convert::OutputNaming::uniquePath(QDir(outputDir).filePath(baseName));
+            job.operation = convert::Operation::ExportImages;
+        }
     } else if (item.category == Category::Document) {
         if (target == QStringLiteral("pdf")) {
             job.outputPath = convert::OutputNaming::outputPath(item.path, QStringLiteral("pdf"), outputDir,
@@ -2891,6 +3199,17 @@ void ConverterPage::startBatch() {
     if (paths.isEmpty()) {
         setStatus(QStringLiteral("当前目标没有能参与的文件。"), true);
         return;
+    }
+    if (target == QStringLiteral("pdf-split")) {
+        if (!convert::PdfEngine::qpdfAvailable()) {
+            setStatus(QStringLiteral("拆分 PDF 需要 qpdf，先去插件中心装上。"), true);
+            openPluginCenter(QStringLiteral("qpdf"));
+            return;
+        }
+        if (!validatePageRange(true)) {
+            setStatus(QStringLiteral("页码写法不对，先改一下再开始。"), true);
+            return;
+        }
     }
     bool needsOffice = false;
     bool allImages = true;
@@ -3098,6 +3417,42 @@ void ConverterPage::loadSettings() {
         const int index = m_dpiCombo->findData(dpi);
         m_dpiCombo->setCurrentIndex(index >= 0 ? index : 0);
     }
+    if (m_imageTargetBox != nullptr) {
+        const qint64 bytes = m_config->getInt(QStringLiteral("convert.image_target_bytes"), 0);
+        const QString unit = m_config->getString(QStringLiteral("convert.image_target_unit"), QStringLiteral("KB"));
+        const int unitIndex = m_imageTargetUnit != nullptr ? m_imageTargetUnit->findText(unit) : -1;
+        if (m_imageTargetUnit != nullptr) m_imageTargetUnit->setCurrentIndex(unitIndex >= 0 ? unitIndex : 0);
+        if (bytes > 0 && m_imageTargetSpin != nullptr) {
+            const qint64 scale = m_imageTargetUnit != nullptr ? qMax<qint64>(1, m_imageTargetUnit->currentData().toLongLong()) : 1024;
+            m_imageTargetSpin->setValue(qBound(1, int(bytes / scale), 10240));
+            m_imageTargetBox->setChecked(true);
+        }
+    }
+    if (m_videoHeightCombo != nullptr) {
+        const int height = m_config->getInt(QStringLiteral("convert.video_max_height"), 0);
+        const int index = m_videoHeightCombo->findData(height);
+        m_videoHeightCombo->setCurrentIndex(index >= 0 ? index : 0);
+    }
+    if (m_videoCrfSlider != nullptr) {
+        const int crf = qBound(18, m_config->getInt(QStringLiteral("convert.video_crf"), 23), 32);
+        m_videoCrfSlider->setValue(crf);
+        if (m_videoCrfValue != nullptr) m_videoCrfValue->setText(QString::number(crf));
+    }
+    if (m_videoTargetBox != nullptr) {
+        const qint64 bytes = m_config->getInt(QStringLiteral("convert.video_target_bytes"), 0);
+        if (bytes > 0 && m_videoTargetSpin != nullptr) {
+            m_videoTargetSpin->setValue(qBound(1, int(bytes / (1024 * 1024)), 10240));
+            m_videoTargetBox->setChecked(true);
+        }
+    }
+    if (m_pageRangeEdit != nullptr) {
+        m_pageRangeEdit->setText(m_config->getString(QStringLiteral("convert.pdf_page_range"), QString()));
+    }
+    if (m_splitOneFileRadio != nullptr && m_splitEachPageRadio != nullptr) {
+        const bool one = m_config->getBool(QStringLiteral("convert.pdf_split_one_file"), false);
+        m_splitOneFileRadio->setChecked(one);
+        m_splitEachPageRadio->setChecked(!one);
+    }
     if (m_nameTemplateEdit != nullptr) {
         m_nameTemplateEdit->setText(m_config->getString(QStringLiteral("convert.name_template"),
                                                        QStringLiteral("{name}")));
@@ -3122,6 +3477,24 @@ void ConverterPage::saveSettings() {
     if (m_frameLimitSpin != nullptr) m_config->set(QStringLiteral("convert.frame_limit"), m_frameLimitSpin->value());
     if (m_gifFpsSpin != nullptr) m_config->set(QStringLiteral("convert.gif_fps"), m_gifFpsSpin->value());
     if (m_dpiCombo != nullptr) m_config->set(QStringLiteral("convert.dpi"), m_dpiCombo->currentData().toInt());
+    if (m_imageTargetBox != nullptr && m_imageTargetSpin != nullptr && m_imageTargetUnit != nullptr) {
+        const qint64 unit = qMax<qint64>(1, m_imageTargetUnit->currentData().toLongLong());
+        const bool on = m_imageTargetBox->isChecked();
+        m_config->set(QStringLiteral("convert.image_target_bytes"), on ? qint64(m_imageTargetSpin->value()) * unit : qint64(0));
+        m_config->set(QStringLiteral("convert.image_target_unit"), m_imageTargetUnit->currentText());
+    }
+    if (m_videoHeightCombo != nullptr) {
+        m_config->set(QStringLiteral("convert.video_max_height"), m_videoHeightCombo->currentData().toInt());
+    }
+    if (m_videoCrfSlider != nullptr) m_config->set(QStringLiteral("convert.video_crf"), m_videoCrfSlider->value());
+    if (m_videoTargetBox != nullptr && m_videoTargetSpin != nullptr) {
+        m_config->set(QStringLiteral("convert.video_target_bytes"),
+                      m_videoTargetBox->isChecked() ? qint64(m_videoTargetSpin->value()) * 1024 * 1024 : qint64(0));
+    }
+    if (m_pageRangeEdit != nullptr) m_config->set(QStringLiteral("convert.pdf_page_range"), m_pageRangeEdit->text().trimmed());
+    if (m_splitOneFileRadio != nullptr) {
+        m_config->set(QStringLiteral("convert.pdf_split_one_file"), m_splitOneFileRadio->isChecked());
+    }
     if (m_nameTemplateEdit != nullptr) {
         m_config->set(QStringLiteral("convert.name_template"), m_nameTemplateEdit->text().trimmed());
     }

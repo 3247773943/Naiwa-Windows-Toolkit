@@ -104,6 +104,27 @@ QString archiveOutputFor(const ConversionJob& job, const QString& extension) {
     return OutputNaming::uniquePath(candidate);
 }
 
+
+double probeDurationSeconds(const QString& path) {
+    QProcess process;
+    configureProcess(process);
+    process.setProgram(FfmpegEngine::executablePath());
+    process.setArguments({QStringLiteral("-hide_banner"), QStringLiteral("-i"), path});
+    process.start();
+    if (!process.waitForStarted(4000)) return 0.0;
+    if (!process.waitForFinished(10000)) {
+        process.kill();
+        process.waitForFinished(1000);
+        return 0.0;
+    }
+    const QString text = QString::fromUtf8(process.readAllStandardError());
+    static const QRegularExpression re(QStringLiteral("Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)"));
+    const auto match = re.match(text);
+    if (!match.hasMatch()) return 0.0;
+    return match.captured(1).toDouble() * 3600.0 + match.captured(2).toDouble() * 60.0
+           + match.captured(3).toDouble();
+}
+
 ConversionResult fail(const QString& code, const QString& message) {
     ConversionResult result;
     result.ok = false;
@@ -277,6 +298,8 @@ ConversionResult FfmpegEngine::transcode(const ConversionJob& job, ProgressFn pr
     if (job.outputPath.isEmpty()) return fail(QStringLiteral("output_denied"), QStringLiteral("没有输出路径。"));
     QDir().mkpath(QFileInfo(job.outputPath).absolutePath());
     const QString target = job.options.targetFormat.toLower();
+    const bool videoTarget = target == QStringLiteral("mp4") || target == QStringLiteral("webm")
+                             || target == QStringLiteral("mkv");
     QStringList args = {
         QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"),
         QStringLiteral("-nostdin"), QStringLiteral("-y"),
@@ -293,14 +316,49 @@ ConversionResult FfmpegEngine::transcode(const ConversionJob& job, ProgressFn pr
              << QStringLiteral("-b:a") << QStringLiteral("192k");
     } else if (target == QStringLiteral("flac")) {
         args << QStringLiteral("-vn") << QStringLiteral("-c:a") << QStringLiteral("flac");
-    } else if (target == QStringLiteral("webm")) {
-        args << QStringLiteral("-c:v") << QStringLiteral("libvpx-vp9") << QStringLiteral("-crf") << QStringLiteral("32")
-             << QStringLiteral("-b:v") << QStringLiteral("0") << QStringLiteral("-c:a") << QStringLiteral("libopus")
-             << QStringLiteral("-b:a") << QStringLiteral("128k");
-    } else if (target == QStringLiteral("mkv")) {
-        args << QStringLiteral("-c:v") << QStringLiteral("libx264") << QStringLiteral("-crf") << QStringLiteral("23")
-             << QStringLiteral("-preset") << QStringLiteral("medium") << QStringLiteral("-c:a") << QStringLiteral("aac")
-             << QStringLiteral("-b:a") << QStringLiteral("192k");
+    } else if (videoTarget) {
+        // 视频转视频：先缩放，再按 CRF 或目标体积选码率。
+        if (job.options.videoMaxHeight > 0) {
+            args << QStringLiteral("-vf")
+                 << QStringLiteral("scale=-2:min(ih\\,%1)").arg(job.options.videoMaxHeight);
+        }
+        qint64 targetBitrate = 0;
+        if (job.options.videoTargetBytes > 0) {
+            const double duration = probeDurationSeconds(job.inputPath);
+            if (duration > 0.5) {
+                const double raw = job.options.videoTargetBytes * 8.0 / duration - 128000.0;
+                targetBitrate = static_cast<qint64>(qBound(300000.0, raw, 20000000.0));
+            }
+        }
+        if (target == QStringLiteral("webm")) {
+            args << QStringLiteral("-c:v") << QStringLiteral("libvpx-vp9");
+            if (targetBitrate > 0) {
+                args << QStringLiteral("-b:v") << QString::number(targetBitrate)
+                     << QStringLiteral("-maxrate") << QString::number(targetBitrate * 3 / 2)
+                     << QStringLiteral("-bufsize") << QString::number(targetBitrate * 2);
+            } else {
+                const int crf = job.options.videoCrf > 0 ? job.options.videoCrf : 32;
+                args << QStringLiteral("-crf") << QString::number(crf) << QStringLiteral("-b:v") << QStringLiteral("0");
+            }
+            args << QStringLiteral("-c:a") << QStringLiteral("libopus")
+                 << QStringLiteral("-b:a") << QStringLiteral("128k");
+        } else {
+            args << QStringLiteral("-c:v") << QStringLiteral("libx264")
+                 << QStringLiteral("-preset") << QStringLiteral("medium");
+            if (targetBitrate > 0) {
+                args << QStringLiteral("-b:v") << QString::number(targetBitrate)
+                     << QStringLiteral("-maxrate") << QString::number(targetBitrate * 3 / 2)
+                     << QStringLiteral("-bufsize") << QString::number(targetBitrate * 2);
+            } else {
+                const int crf = job.options.videoCrf > 0 ? job.options.videoCrf : 23;
+                args << QStringLiteral("-crf") << QString::number(crf);
+            }
+            args << QStringLiteral("-c:a") << QStringLiteral("aac")
+                 << QStringLiteral("-b:a") << QStringLiteral("128k");
+            if (target == QStringLiteral("mp4")) {
+                args << QStringLiteral("-movflags") << QStringLiteral("+faststart");
+            }
+        }
     } else {
         args << QStringLiteral("-c:v") << QStringLiteral("libx264") << QStringLiteral("-crf") << QStringLiteral("23")
              << QStringLiteral("-preset") << QStringLiteral("medium") << QStringLiteral("-c:a") << QStringLiteral("aac")
@@ -315,6 +373,9 @@ ConversionResult FfmpegEngine::transcode(const ConversionJob& job, ProgressFn pr
     result.ok = true;
     result.outputPath = job.outputPath;
     result.outputBytes = QFileInfo(job.outputPath).size();
+    if (videoTarget && job.options.videoMaxHeight > 0) {
+        result.note = QStringLiteral("已限制在 %1p").arg(job.options.videoMaxHeight);
+    }
     return result;
 }
 

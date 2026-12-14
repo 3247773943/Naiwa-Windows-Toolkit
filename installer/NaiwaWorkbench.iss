@@ -1,7 +1,7 @@
 ; 奶娃工作台 Inno Setup 6 安装脚本
 ; 先运行 build-portable.ps1，把 dist\NaiwaWorkbench 准备好，再用 ISCC 编译本文件。
 #define MyAppName "奶娃工作台"
-#define MyAppVersion "1.0.0.3"
+#define MyAppVersion "1.0.0.4"
 #define MyAppPublisher "书写晴天"
 #define MyAppExeName "NaiwaWorkbench.exe"
 

@@ -69,7 +69,7 @@ BallPage::BallPage(Config* config, QWidget* parent)
     auto* info = new QVBoxLayout;
     info->setSpacing(6);
     m_state = new QLabel(QStringLiteral("悬浮球未开启"), hero);
-    m_state->setStyleSheet(QStringLiteral("font-size:22px;font-weight:700;color:#F4F5F7;"));
+    m_state->setStyleSheet(QStringLiteral("font-size:22px;font-weight:700;color:%1;").arg(theme::palette().text.name()));
     info->addWidget(m_state);
 
     auto* desc = new QLabel(QStringLiteral("双击球或点“立即加速”整理工作集；拖动可换位置，右键有菜单。"),
@@ -160,7 +160,7 @@ BallPage::BallPage(Config* config, QWidget* parent)
     serviceLayout->addWidget(serviceTitle);
 
     m_serviceState = new QLabel(QStringLiteral("正在检测服务…"), service);
-    m_serviceState->setStyleSheet(QStringLiteral("font-size:17px;font-weight:700;color:#F4F5F7;"));
+    m_serviceState->setStyleSheet(QStringLiteral("font-size:17px;font-weight:700;color:%1;").arg(theme::palette().text.name()));
     serviceLayout->addWidget(m_serviceState);
     m_serviceDetail = new QLabel(QStringLiteral("服务只在本机命名管道上响应，不联网。"), service);
     m_serviceDetail->setObjectName(QStringLiteral("Muted"));

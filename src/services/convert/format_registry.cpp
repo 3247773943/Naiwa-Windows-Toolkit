@@ -103,7 +103,7 @@ QStringList FormatRegistry::targetsForPath(const QString& path) {
     case Category::Audio:
         return {QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("m4a"), QStringLiteral("flac")};
     case Category::Pdf:
-        return {QStringLiteral("png"), QStringLiteral("jpg")};
+        return {QStringLiteral("pdf-split"), QStringLiteral("png"), QStringLiteral("jpg")};
     case Category::Document: {
         const QString ext = QFileInfo(path).suffix().toLower();
         if (ext == QStringLiteral("ppt") || ext == QStringLiteral("pptx") || ext == QStringLiteral("odp")) {
@@ -123,13 +123,14 @@ QString FormatRegistry::defaultTargetForPath(const QString& path) {
     case Category::Image: return QStringLiteral("jpg");
     case Category::Video: return QStringLiteral("frames-jpg");
     case Category::Audio: return QStringLiteral("mp3");
-    case Category::Pdf: return QStringLiteral("png");
+    case Category::Pdf: return QStringLiteral("pdf-split");
     case Category::Document: return QStringLiteral("pdf");
     default: return QString();
     }
 }
 
 Operation FormatRegistry::operationForTarget(Category category, const QString& target) {
+    if (target == QStringLiteral("pdf-split")) return Operation::SplitPdf;
     if (target.startsWith(QStringLiteral("frames-"))) return Operation::ExtractFrames;
     if (target == QStringLiteral("audio-mp3")) return Operation::ExtractAudio;
     if (target == QStringLiteral("gif")) return Operation::ToGif;
@@ -153,7 +154,7 @@ QStringList FormatRegistry::supportedTargets(Category category) {
     case Category::Document:
         return {QStringLiteral("pdf")};
     case Category::Pdf:
-        return {QStringLiteral("png"), QStringLiteral("jpg")};
+        return {QStringLiteral("pdf-split"), QStringLiteral("png"), QStringLiteral("jpg")};
     case Category::Archive:
         return {QStringLiteral("zip"), QStringLiteral("7z"), QStringLiteral("tar")};
     default:
@@ -167,7 +168,7 @@ QString FormatRegistry::defaultTarget(Category category) {
     case Category::Video: return QStringLiteral("mp4");
     case Category::Audio: return QStringLiteral("mp3");
     case Category::Document: return QStringLiteral("pdf");
-    case Category::Pdf: return QStringLiteral("png");
+    case Category::Pdf: return QStringLiteral("pdf-split");
     case Category::Archive: return QStringLiteral("zip");
     default: return QString();
     }
@@ -189,6 +190,7 @@ QString FormatRegistry::targetLabel(const QString& target) {
     if (key == QStringLiteral("m4a")) return QStringLiteral("M4A");
     if (key == QStringLiteral("flac")) return QStringLiteral("FLAC");
     if (key == QStringLiteral("pdf")) return QStringLiteral("PDF");
+    if (key == QStringLiteral("pdf-split")) return QStringLiteral("PDF 按页拆分 / 抽页");
     if (key == QStringLiteral("zip")) return QStringLiteral("ZIP");
     if (key == QStringLiteral("7z")) return QStringLiteral("7Z");
     if (key == QStringLiteral("tar")) return QStringLiteral("TAR");

@@ -158,11 +158,15 @@ void ClipListener::capture()
                     thumbBuffer.open(QIODevice::WriteOnly);
                     small.save(&thumbBuffer, "PNG");
                 }
-                const auto result = m_store->addImage(png, image.width(), image.height(), source, thumb);
+                qint64 imageId = 0;
+                const auto result = m_store->addImage(png, image.width(), image.height(), source, thumb, &imageId);
                 if (result.first) {
                     logger::info(QStringLiteral("clip"),
                                  QStringLiteral("收到图片：%1×%2（来源 %3）").arg(image.width()).arg(image.height()).arg(source));
                     emit captured(result.second);
+                    if (imageId > 0) {
+                        emit imageStored(imageId, m_store->item(imageId).imagePath);
+                    }
                 }
             } else {
                 logger::info(QStringLiteral("clip"), QStringLiteral("图片过大（%1 字节），不入库").arg(png.size()));

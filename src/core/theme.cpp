@@ -71,7 +71,7 @@ QString lightOverrides() {
     return QStringLiteral(R"STYLE(
 QPushButton#Primary { background: #F5C451; color: #1A1300; }
 QPushButton#Primary:hover { background: #FFD36A; }
-QPushButton#Primary:disabled { background: #E7D9B7; color: #9C8B6E; }
+QPushButton#Primary:disabled { background: #E7D9B7; color: #7A6B52; }
 QPushButton#Link { color: #9A5B00; }
 QPushButton#Link:hover { color: #7A4500; }
 QPushButton#UserName { color: #9A5B00; border-bottom-color: #D9A23D; }
@@ -88,6 +88,8 @@ QScrollBar::handle:vertical:pressed, QScrollBar::handle:horizontal:pressed { bac
 QComboBox::down-arrow { image: url(:/brand/chevron-down-light.png); }
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(:/brand/spin-up-light.png); }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url(:/brand/spin-down-light.png); }
+QPushButton:disabled { color: #7A6B52; border-color: #D8CCB8; }
+QPushButton#Ghost:disabled { color: #7A6B52; border-color: #D8CCB8; }
 )STYLE");
 }
 
@@ -465,6 +467,7 @@ QString style(const QString& tpl) {
         {QStringLiteral("{muted}"), p.muted.name()},
         {QStringLiteral("{faint}"), p.faint.name()},
         {QStringLiteral("{accent}"), p.accent.name()},
+        {QStringLiteral("{accentSoft}"), p.accentSoft.name(QColor::HexArgb)},
         {QStringLiteral("{success}"), p.success.name()},
         {QStringLiteral("{danger}"), p.danger.name()},
         {QStringLiteral("{warn}"), p.warn.name()},

@@ -22,11 +22,13 @@
 #include "services/boost_gateway.h"
 #include "services/convert/archive_engine.h"
 #include "services/convert/capability_scanner.h"
+#include "services/convert/ffmpeg_engine.h"
 #include "services/convert/format_registry.h"
 #include "services/convert/image_engine.h"
 #include "services/convert/output_naming.h"
 #include "services/convert/pdf_engine.h"
 #include "services/convert/pdf_render.h"
+#include "services/convert/presets.h"
 #include "services/deep_client.h"
 #include "services/projector/adb_client.h"
 #include "services/projector/projector_types.h"
@@ -880,6 +882,107 @@ int runConvertSelfTest() {
                                                               QStringLiteral("png"), dir.path());
     check(marked && second != first && second.contains(QStringLiteral("(1)")),
           QStringLiteral("重名自动加 (1)，不覆盖"), second);
+
+    {
+        QVector<int> pages;
+        QString rangeError;
+        QString rangeWarning;
+        check(convert::PdfEngine::parsePageRanges(QStringLiteral("1-3,5"), 5, &pages, &rangeError, &rangeWarning) &&
+                  pages == QVector<int>({1, 2, 3, 5}),
+              QStringLiteral("PDF 页码范围解析"), rangeError);
+        pages.clear();
+        rangeWarning.clear();
+        check(convert::PdfEngine::parsePageRanges(QStringLiteral("5-3"), 5, &pages, &rangeError, &rangeWarning) &&
+                  pages == QVector<int>({3, 4, 5}) && !rangeWarning.isEmpty(),
+              QStringLiteral("PDF 倒序页码自动纠正"), rangeWarning);
+        pages.clear();
+        check(!convert::PdfEngine::parsePageRanges(QStringLiteral("9"), 5, &pages, &rangeError) &&
+                  rangeError.contains(QStringLiteral("只有 5 页")),
+              QStringLiteral("PDF 页码超出提示"), rangeError);
+    }
+    {
+        bool hasStandard = false;
+        bool hasHigh = false;
+        for (const convert::Preset& preset : convert::presetsFor(convert::Category::Document)) {
+            hasStandard = hasStandard || preset.id == QStringLiteral("standard");
+            hasHigh = hasHigh || preset.id == QStringLiteral("high");
+        }
+        check(hasStandard && hasHigh, QStringLiteral("Office 文档预设包含标准/高清"));
+        bool has100mb = false;
+        qint64 videoTarget = 0;
+        for (const convert::Preset& preset : convert::presetsFor(convert::Category::Video)) {
+            if (preset.id == QStringLiteral("video-100mb")) {
+                has100mb = true;
+                videoTarget = preset.videoTargetBytes;
+            }
+        }
+        check(has100mb && videoTarget == 100LL * 1024 * 1024, QStringLiteral("视频压到 100 MB 预设"));
+    }
+    check(convert::OutputNaming::outputName(QStringLiteral("{name}-{target}-{index}"), QStringLiteral("照片"),
+                                            QStringLiteral("jpg"), 2, 3) == QStringLiteral("照片-jpg-02"),
+          QStringLiteral("命名模板替换 name/target/index"));
+    check(convert::OutputNaming::outputName(QStringLiteral("a:b*c"), QStringLiteral("x"),
+                                            QStringLiteral("png")) == QStringLiteral("a_b_c"),
+          QStringLiteral("命名模板过滤非法字符"));
+    {
+        QImage big(640, 480, QImage::Format_RGB32);
+        for (int y = 0; y < big.height(); ++y) {
+            for (int x = 0; x < big.width(); ++x) {
+                big.setPixelColor(x, y, QColor((x * 7 + y * 13) % 256, (x * 17 + y * 3) % 256,
+                                               (x * 5 + y * 19) % 256));
+            }
+        }
+        const QString bigPath = dir.filePath(QStringLiteral("big.png"));
+        check(big.save(bigPath, "PNG"), QStringLiteral("体积测试源图保存"));
+        convert::ConversionJob shrinkJob;
+        shrinkJob.id = QStringLiteral("size-selftest");
+        shrinkJob.inputPath = bigPath;
+        shrinkJob.categoryType = convert::Category::Image;
+        shrinkJob.options.targetFormat = QStringLiteral("jpg");
+        shrinkJob.options.quality = 92;
+        shrinkJob.options.maxDimension = 0;
+        shrinkJob.options.outputDir = dir.path();
+        shrinkJob.options.targetBytes = 30 * 1024;
+        const convert::ConversionResult shrink = convert::ImageEngine::convert(shrinkJob);
+        check(shrink.ok && QFileInfo(shrink.outputPath).size() <= 30 * 1024,
+              QStringLiteral("图片压到指定大小 30 KB"),
+              shrink.ok ? QStringLiteral("%1 字节").arg(QFileInfo(shrink.outputPath).size())
+                        : shrink.errorMessage);
+    }
+
+    if (convert::FfmpegEngine::available()) {
+        const QString sourceVideo = dir.filePath(QStringLiteral("video-selftest.mp4"));
+        QProcess maker;
+        maker.setProgram(convert::FfmpegEngine::executablePath());
+        maker.setArguments({QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"),
+                            QStringLiteral("-y"), QStringLiteral("-f"), QStringLiteral("lavfi"),
+                            QStringLiteral("-i"), QStringLiteral("testsrc=size=640x480:rate=30:duration=2"),
+                            QStringLiteral("-f"), QStringLiteral("lavfi"), QStringLiteral("-i"),
+                            QStringLiteral("sine=frequency=440:duration=2"), QStringLiteral("-shortest"),
+                            QStringLiteral("-c:v"), QStringLiteral("libx264"), QStringLiteral("-pix_fmt"),
+                            QStringLiteral("yuv420p"), sourceVideo});
+        maker.start();
+        maker.waitForFinished(60000);
+        check(maker.exitCode() == 0 && QFileInfo(sourceVideo).size() > 0,
+              QStringLiteral("生成视频压缩测试源"), maker.readAllStandardError().left(300));
+        convert::ConversionJob videoJob;
+        videoJob.id = QStringLiteral("video-selftest");
+        videoJob.inputPath = sourceVideo;
+        videoJob.categoryType = convert::Category::Video;
+        videoJob.options.targetFormat = QStringLiteral("mp4");
+        videoJob.options.outputDir = dir.path();
+        videoJob.options.videoMaxHeight = 240;
+        videoJob.options.videoCrf = 30;
+        videoJob.outputPath = dir.filePath(QStringLiteral("video-240p.mp4"));
+        const convert::ConversionResult videoResult = convert::FfmpegEngine::transcode(videoJob);
+        check(videoResult.ok && QFileInfo(videoResult.outputPath).size() > 0 &&
+                  videoResult.note.contains(QStringLiteral("240p")),
+              QStringLiteral("视频按最长边 240p 压缩"),
+              videoResult.ok ? QStringLiteral("%1 字节 · %2").arg(QFileInfo(videoResult.outputPath).size()).arg(videoResult.note)
+                             : videoResult.errorMessage);
+    } else {
+        lines << QStringLiteral("SKIP 没有 FFmpeg，跳过视频压缩");
+    }
 
     const QJsonObject defaults = Config::defaults().value(QStringLiteral("convert")).toObject();
     check(defaults.value(QStringLiteral("preset")).toString() == QStringLiteral("balanced") &&

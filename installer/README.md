@@ -23,7 +23,7 @@ powershell -ExecutionPolicy Bypass -File packaging/build-portable.ps1
 3. 复制 exe、`resources`（奶娃皮肤 + 清理规则）和 README；
 4. 调 Qt 的 `windeployqt` 补齐 Qt DLL、平台插件、SQLite 驱动和 VC 运行库；
 5. 用 `--workbench-selftest`、`--service-deploy-selftest`、`--clip-selftest` 跑一遍便携包自检，确认 Qt 运行库、qsqlite 驱动和服务依赖都在包里；
-6. 压缩成 `dist/Zip/NaiwaWorkbench-portable-v1.0.0.3.zip`。
+6. 压缩成 `dist/Zip/NaiwaWorkbench-portable-v1.0.0.4.zip`。
 
 便携版不写系统服务，深度加速会降级为普通加速；需要深度加速时，用加速球页的“安装服务”或安装版。剪贴板默认 2000 条，Ctrl+Alt+V 召唤小剪切板；这些都不影响便携包离线使用。
 
@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File packaging/build-portable.ps1
 & "E:/EXE/Programming/skills-plugins/Runtime-Dependencies/Inno-Setup/ISCC.exe" packaging/NaiwaWorkbench.iss
 ```
 
-产物：`dist/Setup/NaiwaWorkbench-1.0.0.3-setup.exe`（2026-12-13 编译，v1.0.0.3 顺手版，带 tools 引擎）。
+产物：`dist/Setup/NaiwaWorkbench-1.0.0.4-setup.exe`（2026-12-14 编译，v1.0.0.4 效率版，带 tools 引擎）。
 
 安装器行为：
 

@@ -18,6 +18,7 @@ struct Preset {
     int videoMaxHeight = 0;
     bool stripMetadata = false;
     bool qpdfPreferred = false;
+    qint64 videoTargetBytes = 0;
 };
 
 QVector<Preset> presetsFor(Category category);

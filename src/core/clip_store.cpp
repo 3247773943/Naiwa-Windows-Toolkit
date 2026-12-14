@@ -96,7 +96,13 @@ QStringList ClipItem::files() const
 
 QString ClipItem::summary() const
 {
-    if (isImage() || isFiles()) {
+    if (isImage()) {
+        // 图片识别出文字后，列表里直接带一句，方便一眼看出搜的是哪张图。
+        const QString line = ocrText.simplified();
+        const QString suffix = line.isEmpty() ? QString() : QStringLiteral(" · %1").arg(line.left(28));
+        return content.left(60 - suffix.size()) + suffix;
+    }
+    if (isFiles()) {
         return content.left(60) + (content.size() > 60 ? QStringLiteral("…") : QString());
     }
     if (sensitive) {
@@ -239,7 +245,14 @@ bool ClipStore::open()
     if (!create.exec(schema) || !create.exec(QStringLiteral(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_clip_hash ON clip_items(content_hash)"))
         || !create.exec(QStringLiteral(
-            "CREATE INDEX IF NOT EXISTS idx_clip_time ON clip_items(updated_at DESC)"))) {
+            "CREATE INDEX IF NOT EXISTS idx_clip_time ON clip_items(updated_at DESC)"))
+        || !create.exec(QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS clip_ocr ("
+            " item_id INTEGER PRIMARY KEY,"
+            " text TEXT NOT NULL,"
+            " lang TEXT,"
+            " created_at INTEGER NOT NULL"
+            ")"))) {
         m_error = create.lastError().text();
         logger::error(QStringLiteral("clip"), QStringLiteral("剪贴板建表失败：%1").arg(m_error));
         m_db.close();
@@ -349,8 +362,12 @@ QPair<bool, QString> ClipStore::addText(const QString& text, const QString& sour
 }
 
 QPair<bool, QString> ClipStore::addImage(const QByteArray& png, int width, int height,
-                                         const QString& sourceApp, const QByteArray& thumb)
+                                         const QString& sourceApp, const QByteArray& thumb,
+                                         qint64* insertedId)
 {
+    if (insertedId != nullptr) {
+        *insertedId = 0;
+    }
     if (!m_ok) {
         return {false, QStringLiteral("剪贴板库不可用")};
     }
@@ -370,6 +387,9 @@ QPair<bool, QString> ClipStore::addImage(const QByteArray& png, int width, int h
         update.addBindValue(sourceApp);
         update.addBindValue(find.value(0));
         update.exec();
+        if (insertedId != nullptr) {
+            *insertedId = find.value(0).toLongLong();
+        }
         return {false, QStringLiteral("重复图片，已刷新时间")};
     }
 
@@ -408,6 +428,9 @@ QPair<bool, QString> ClipStore::addImage(const QByteArray& png, int width, int h
     insert.addBindValue(thumbPath);
     if (!insert.exec()) {
         return {false, QStringLiteral("图片入库失败：%1").arg(insert.lastError().text())};
+    }
+    if (insertedId != nullptr) {
+        *insertedId = insert.lastInsertId().toLongLong();
     }
     const int pruned = prune();
     return {true, QStringLiteral("图片已入库%1").arg(pruned > 0 ? QStringLiteral("，并淘汰 %1 条旧记录").arg(pruned) : QString())};
@@ -492,8 +515,10 @@ QVector<ClipItem> ClipStore::query(const QString& keyword, bool onlyFavorite, bo
     if (!keyword.trimmed().isEmpty()) {
         const QString like = likePattern(normalizeKeyword(keyword));
         where += QStringLiteral(" AND (content LIKE ? ESCAPE '\\' OR source_app LIKE ? ESCAPE '\\'"
-                                " OR image_path LIKE ? ESCAPE '\\' OR files_json LIKE ? ESCAPE '\\')");
-        params << like << like << like << like;
+                                " OR image_path LIKE ? ESCAPE '\\' OR files_json LIKE ? ESCAPE '\\'"
+                                " OR EXISTS(SELECT 1 FROM clip_ocr WHERE item_id = clip_items.id"
+                                " AND text LIKE ? ESCAPE '\\'))");
+        params << like << like << like << like << like;
     }
     if (onlyFavorite) {
         where += QStringLiteral(" AND is_favorite = 1");
@@ -516,7 +541,9 @@ QVector<ClipItem> ClipStore::query(const QString& keyword, bool onlyFavorite, bo
         params << since;
     }
     QSqlQuery sql(m_db);
-    sql.prepare(QStringLiteral("SELECT * FROM clip_items WHERE 1=1") + where
+    sql.prepare(QStringLiteral("SELECT clip_items.*,"
+                               " (SELECT text FROM clip_ocr WHERE item_id = clip_items.id) AS ocr_text"
+                               " FROM clip_items WHERE 1=1") + where
                 + QStringLiteral(" ORDER BY is_pinned DESC, is_favorite DESC, updated_at DESC LIMIT ?"));
     for (const QVariant& value : params) {
         sql.addBindValue(value);
@@ -542,6 +569,7 @@ QVector<ClipItem> ClipStore::query(const QString& keyword, bool onlyFavorite, bo
         item.thumbPath = sql.value(QStringLiteral("thumb_path")).toString();
         item.filesJson = sql.value(QStringLiteral("files_json")).toString();
         item.pinned = sql.value(QStringLiteral("is_pinned")).toInt() != 0;
+        item.ocrText = sql.value(QStringLiteral("ocr_text")).toString();
         out << item;
     }
     return out;
@@ -558,8 +586,10 @@ int ClipStore::countMatching(const QString& keyword, bool onlyFavorite, bool onl
     if (!keyword.trimmed().isEmpty()) {
         const QString like = likePattern(normalizeKeyword(keyword));
         where += QStringLiteral(" AND (content LIKE ? ESCAPE '\\' OR source_app LIKE ? ESCAPE '\\'"
-                                " OR image_path LIKE ? ESCAPE '\\' OR files_json LIKE ? ESCAPE '\\')");
-        params << like << like << like << like;
+                                " OR image_path LIKE ? ESCAPE '\\' OR files_json LIKE ? ESCAPE '\\'"
+                                " OR EXISTS(SELECT 1 FROM clip_ocr WHERE item_id = clip_items.id"
+                                " AND text LIKE ? ESCAPE '\\'))");
+        params << like << like << like << like << like;
     }
     if (onlyFavorite) {
         where += QStringLiteral(" AND is_favorite = 1");
@@ -614,7 +644,9 @@ ClipItem ClipStore::item(qint64 id) const
         return item;
     }
     QSqlQuery sql(m_db);
-    sql.prepare(QStringLiteral("SELECT * FROM clip_items WHERE id = ?"));
+    sql.prepare(QStringLiteral("SELECT clip_items.*,"
+                               " (SELECT text FROM clip_ocr WHERE item_id = clip_items.id) AS ocr_text"
+                               " FROM clip_items WHERE id = ?"));
     sql.addBindValue(id);
     if (!sql.exec() || !sql.next()) {
         return item;
@@ -633,7 +665,68 @@ ClipItem ClipStore::item(qint64 id) const
     item.thumbPath = sql.value(QStringLiteral("thumb_path")).toString();
     item.filesJson = sql.value(QStringLiteral("files_json")).toString();
     item.pinned = sql.value(QStringLiteral("is_pinned")).toInt() != 0;
+    item.ocrText = sql.value(QStringLiteral("ocr_text")).toString();
     return item;
+}
+
+bool ClipStore::setOcrText(qint64 id, const QString& text, const QString& lang)
+{
+    if (!m_ok || id <= 0) {
+        return false;
+    }
+    QSqlQuery sql(m_db);
+    sql.prepare(QStringLiteral("INSERT INTO clip_ocr (item_id, text, lang, created_at) VALUES (?, ?, ?, ?)"
+                               " ON CONFLICT(item_id) DO UPDATE SET text = excluded.text,"
+                               " lang = excluded.lang, created_at = excluded.created_at"));
+    sql.addBindValue(id);
+    sql.addBindValue(text);
+    sql.addBindValue(lang);
+    sql.addBindValue(QDateTime::currentSecsSinceEpoch());
+    if (!sql.exec()) {
+        logger::warn(QStringLiteral("clip"), QStringLiteral("保存图片文字失败：%1").arg(sql.lastError().text()));
+        return false;
+    }
+    if (m_markSensitive && detectSensitive(text)) {
+        QSqlQuery mark(m_db);
+        mark.prepare(QStringLiteral("UPDATE clip_items SET is_sensitive = 1 WHERE id = ?"));
+        mark.addBindValue(id);
+        mark.exec();
+    }
+    return true;
+}
+
+QString ClipStore::ocrText(qint64 id) const
+{
+    if (!m_ok || id <= 0) {
+        return QString();
+    }
+    QSqlQuery sql(m_db);
+    sql.prepare(QStringLiteral("SELECT text FROM clip_ocr WHERE item_id = ?"));
+    sql.addBindValue(id);
+    if (sql.exec() && sql.next()) {
+        return sql.value(0).toString();
+    }
+    return QString();
+}
+
+QVector<qint64> ClipStore::itemsNeedingOcr(int limit) const
+{
+    QVector<qint64> out;
+    if (!m_ok) {
+        return out;
+    }
+    QSqlQuery sql(m_db);
+    sql.prepare(QStringLiteral("SELECT id FROM clip_items"
+                               " WHERE kind = 'image' AND image_path IS NOT NULL AND image_path <> ''"
+                               " AND NOT EXISTS(SELECT 1 FROM clip_ocr WHERE item_id = clip_items.id)"
+                               " ORDER BY updated_at DESC LIMIT ?"));
+    sql.addBindValue(qMax(1, limit));
+    if (sql.exec()) {
+        while (sql.next()) {
+            out << sql.value(0).toLongLong();
+        }
+    }
+    return out;
 }
 
 bool ClipStore::toggleFavorite(qint64 id, bool* nowFavorite)
@@ -723,6 +816,8 @@ int ClipStore::deleteMany(const QVector<qint64>& ids)
         }
     }
     dropFiles(imagePaths + thumbPaths);
+    QSqlQuery clean(m_db);
+    clean.exec(QStringLiteral("DELETE FROM clip_ocr WHERE item_id NOT IN (SELECT id FROM clip_items)"));
     return removed;
 }
 
@@ -757,6 +852,8 @@ int ClipStore::clearAll(bool includeFavorites, bool includePinned)
     }
     const int removed = remove.numRowsAffected();
     dropFiles(files);
+    QSqlQuery clean(m_db);
+    clean.exec(QStringLiteral("DELETE FROM clip_ocr WHERE item_id NOT IN (SELECT id FROM clip_items)"));
     return removed;
 }
 
@@ -838,6 +935,8 @@ int ClipStore::prune()
     }
     const int removed = remove.numRowsAffected();
     dropFiles(files);
+    QSqlQuery clean(m_db);
+    clean.exec(QStringLiteral("DELETE FROM clip_ocr WHERE item_id NOT IN (SELECT id FROM clip_items)"));
     return removed;
 }
 

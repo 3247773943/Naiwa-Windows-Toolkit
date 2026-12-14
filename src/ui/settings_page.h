@@ -58,7 +58,9 @@ private:
     QScrollArea* m_scroll = nullptr;
     QWidget* m_clipboardPanel = nullptr;
     QSpinBox* m_clipMax = nullptr;
+    QCheckBox* m_clipOcr = nullptr;
     QCheckBox* m_ballMenu = nullptr;
+    QCheckBox* m_clipPlain = nullptr;
     QComboBox* m_hotkeyMode = nullptr;
     QKeySequenceEdit* m_hotkeyEdit = nullptr;
     QComboBox* m_hotkeyTarget = nullptr;

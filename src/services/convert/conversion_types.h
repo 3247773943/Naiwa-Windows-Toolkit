@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 namespace convert {
 
@@ -55,6 +56,13 @@ struct ConversionOptions {
     int frameLimit = 30;
     int gifFps = 10;
     int dpi = 150;
+    qint64 targetBytes = 0;
+    QString nameTemplate;
+    QVector<int> pdfPages;
+    bool pdfSplitOneFile = true;
+    int videoMaxHeight = 0;
+    int videoCrf = 0;
+    qint64 videoTargetBytes = 0;
 };
 
 struct ConversionJob {
@@ -73,6 +81,7 @@ struct ConversionJob {
     qint64 outputBytes = 0;
     QString errorCode;
     QString errorMessage;
+    QString note;
     QString engineId;
 };
 
@@ -82,6 +91,7 @@ struct ConversionResult {
     qint64 outputBytes = 0;
     QString errorCode;
     QString errorMessage;
+    QString note;
 };
 
 inline QString categoryKey(Category category) {

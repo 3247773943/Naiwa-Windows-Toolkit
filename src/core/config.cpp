@@ -154,6 +154,8 @@ QJsonObject Config::defaults() {
     clipboard.insert(QStringLiteral("enabled"), true);
     clipboard.insert(QStringLiteral("capture_images"), true);
     clipboard.insert(QStringLiteral("capture_files"), true);
+    clipboard.insert(QStringLiteral("ocr_images"), true);
+    clipboard.insert(QStringLiteral("plain_text_paste"), true);
     clipboard.insert(QStringLiteral("mark_sensitive"), true);
     clipboard.insert(QStringLiteral("legacy_imported"), false);
     clipboard.insert(QStringLiteral("legacy_import_version"), 0);

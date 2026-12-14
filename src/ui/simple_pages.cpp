@@ -1,6 +1,8 @@
 // 备忘：当前版本的占位页只说明“什么时候接”，不假装功能已经能用。
 #include "ui/simple_pages.h"
 
+#include "core/theme.h"
+
 #include <QFrame>
 #include <QLabel>
 #include <QScrollArea>
@@ -37,8 +39,8 @@ SimplePage::SimplePage(const QString& title, const QString& subtitle, const QStr
     panelLayout->setSpacing(10);
 
     auto* badgeLabel = new QLabel(badge, panel);
-    badgeLabel->setStyleSheet(QStringLiteral("color:#F5C451;background:rgba(245,196,81,0.12);"
-                                             "border-radius:9px;padding:3px 10px;"));
+    badgeLabel->setStyleSheet(theme::style(QStringLiteral("color: {accent}; background: {accentSoft};"))
+                                   + QStringLiteral("border-radius:9px;padding:3px 10px;"));
     badgeLabel->setFixedWidth(badgeLabel->sizeHint().width() + 4);
     panelLayout->addWidget(badgeLabel);
 

@@ -19,6 +19,8 @@
 #include <QTextDocument>
 #include <QTextStream>
 
+#include <algorithm>
+
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -62,8 +64,8 @@ bool runQpdf(const QStringList& arguments, QString* error) {
     const QString detail = QString::fromLocal8Bit(process.readAll()).trimmed();
     // qpdf 对可恢复问题返回 3，只要产物在就当成功。
     if (process.exitCode() != 0 && process.exitCode() != 3) {
-        if (error) *error = detail.isEmpty() ? QStringLiteral("qpdf 合并失败（退出码 %1）。").arg(process.exitCode())
-                                             : QStringLiteral("qpdf 合并失败：%1").arg(detail.left(600));
+        if (error) *error = detail.isEmpty() ? QStringLiteral("qpdf 处理失败（退出码 %1）。").arg(process.exitCode())
+                                             : QStringLiteral("qpdf 处理失败：%1").arg(detail.left(600));
         return false;
     }
     return true;
@@ -336,6 +338,192 @@ ConversionResult PdfEngine::mergeToPdf(const ConversionJob& job) {
         return result;
     }
     return mergePdfs(parts, outputPath);
+}
+
+
+bool PdfEngine::parsePageRanges(const QString& text, int pageCount, QVector<int>* pages,
+                                QString* error, QString* warning) {
+    if (pages == nullptr) return false;
+    pages->clear();
+    if (error) error->clear();
+    if (warning) warning->clear();
+    if (pageCount <= 0) {
+        if (error) *error = QStringLiteral("先确认这个 PDF 有多少页。");
+        return false;
+    }
+
+    QString cleaned = text;
+    cleaned.replace(QChar(0xFF0C), QLatin1Char(',')); // 全角逗号
+    cleaned.replace(QChar(0x3001), QLatin1Char(',')); // 顿号也当成逗号
+    cleaned = cleaned.simplified();
+    cleaned.remove(QLatin1Char(' '));
+    if (cleaned.isEmpty()) {
+        pages->reserve(pageCount);
+        for (int page = 1; page <= pageCount; ++page) pages->append(page);
+        return true;
+    }
+
+    const QStringList parts = cleaned.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    if (parts.isEmpty()) {
+        if (error) *error = QStringLiteral("页码范围里只能写数字、逗号和短横线，比如 1-3,5。");
+        return false;
+    }
+
+    QVector<int> collected;
+    bool reversed = false;
+    for (const QString& part : parts) {
+        if (part.isEmpty()) continue;
+        if (part.contains(QLatin1Char('-'))) {
+            const QStringList bounds = part.split(QLatin1Char('-'));
+            if (bounds.size() != 2 || bounds.first().isEmpty() || bounds.last().isEmpty()) {
+                if (error) *error = QStringLiteral("页码范围里只能写数字、逗号和短横线，比如 1-3,5。");
+                return false;
+            }
+            bool firstOk = false;
+            bool lastOk = false;
+            int first = bounds.first().toInt(&firstOk);
+            int last = bounds.last().toInt(&lastOk);
+            if (!firstOk || !lastOk || first < 1 || last < 1) {
+                if (error) *error = QStringLiteral("页码要从 1 开始。");
+                return false;
+            }
+            if (first > last) {
+                std::swap(first, last);
+                reversed = true;
+            }
+            if (last > pageCount) {
+                if (error) *error = QStringLiteral("这个 PDF 只有 %1 页。").arg(pageCount);
+                return false;
+            }
+            for (int page = first; page <= last; ++page) collected.append(page);
+        } else {
+            bool ok = false;
+            const int page = part.toInt(&ok);
+            if (!ok) {
+                if (error) *error = QStringLiteral("页码范围里只能写数字、逗号和短横线，比如 1-3,5。");
+                return false;
+            }
+            if (page < 1) {
+                if (error) *error = QStringLiteral("页码要从 1 开始。");
+                return false;
+            }
+            if (page > pageCount) {
+                if (error) *error = QStringLiteral("这个 PDF 只有 %1 页。").arg(pageCount);
+                return false;
+            }
+            collected.append(page);
+        }
+    }
+    if (collected.isEmpty()) {
+        if (error) *error = QStringLiteral("没有选中任何页。");
+        return false;
+    }
+    std::sort(collected.begin(), collected.end());
+    collected.erase(std::unique(collected.begin(), collected.end()), collected.end());
+    *pages = collected;
+    if (warning && reversed) *warning = QStringLiteral("区间写反了，已经按从小到大处理。");
+    return true;
+}
+
+ConversionResult PdfEngine::splitPdf(const ConversionJob& job, const QVector<int>& pages, bool oneFile) {
+    const QFileInfo input(job.inputPath);
+    if (!input.isFile()) return failure(QStringLiteral("input_missing"), QStringLiteral("找不到这个 PDF。"));
+    if (pages.isEmpty()) return failure(QStringLiteral("no_pages"), QStringLiteral("没有选中要拆的页。"));
+    QString countError;
+    const int pageCount = PdfRender::pageCount(job.inputPath, &countError);
+    if (pageCount <= 0) {
+        return failure(QStringLiteral("pdf_unreadable"),
+                       countError.isEmpty() ? QStringLiteral("这个 PDF 读不出页数，可能损坏了。") : countError);
+    }
+    for (int page : pages) {
+        if (page < 1 || page > pageCount) {
+            return failure(QStringLiteral("page_out_of_range"), QStringLiteral("这个 PDF 只有 %1 页。").arg(pageCount));
+        }
+    }
+    if (!qpdfAvailable()) {
+        return failure(QStringLiteral("plugin_missing:qpdf"),
+                       QStringLiteral("拆分 PDF 需要 qpdf，去插件中心装一下。"));
+    }
+
+    auto friendly = [](QString message) {
+        const QString lower = message.toLower();
+        if (lower.contains(QStringLiteral("password")) || lower.contains(QStringLiteral("encrypted"))
+            || lower.contains(QStringLiteral("invalid password"))) {
+            return QStringLiteral("这个 PDF 有密码，暂不支持。");
+        }
+        if (lower.contains(QStringLiteral("not a pdf")) || lower.contains(QStringLiteral("damaged"))) {
+            return QStringLiteral("这个 PDF 读不出来，可能已经损坏。");
+        }
+        return message;
+    };
+    auto runPages = [&](const QString& output, const QVector<int>& selected) -> QString {
+        QStringList numbers;
+        for (int page : selected) numbers << QString::number(page);
+        QStringList arguments = {QStringLiteral("--empty"), QStringLiteral("--pages"), job.inputPath,
+                                 numbers.join(QLatin1Char(',')), QStringLiteral("--"), output};
+        QString error;
+        if (!runQpdf(arguments, &error)) return friendly(error);
+        if (!QFileInfo::exists(output) || QFileInfo(output).size() == 0) {
+            QFile::remove(output);
+            return QStringLiteral("qpdf 没有生成拆分后的 PDF。");
+        }
+        if (PdfRender::available()) {
+            QString verifyError;
+            const int resultPages = PdfRender::pageCount(output, &verifyError);
+            if (resultPages != selected.size()) {
+                QFile::remove(output);
+                return QStringLiteral("拆分后的页数对不上，已经删掉这个文件。");
+            }
+        }
+        return QString();
+    };
+
+    QString root = job.options.outputDir.trimmed();
+    if (root.isEmpty()) root = input.absolutePath();
+    if (!QDir().mkpath(root)) {
+        return failure(QStringLiteral("output_denied"), QStringLiteral("无法创建输出文件夹。"));
+    }
+    const QString base = input.completeBaseName().isEmpty() ? QStringLiteral("PDF") : input.completeBaseName();
+
+    if (oneFile) {
+        QString output = job.outputPath.trimmed();
+        if (output.isEmpty()) {
+            output = OutputNaming::outputPathForBase(base, QStringLiteral("pdf"), root, job.options.nameTemplate, 1, 1);
+        }
+        if (!QDir().mkpath(QFileInfo(output).absolutePath())) {
+            return failure(QStringLiteral("output_denied"), QStringLiteral("无法创建输出文件夹。"));
+        }
+        QFile::remove(output);
+        const QString error = runPages(output, pages);
+        if (!error.isEmpty()) return failure(QStringLiteral("pdf_split_failed"), error);
+        ConversionResult result;
+        result.ok = true;
+        result.outputPath = output;
+        result.outputBytes = QFileInfo(output).size();
+        result.note = QStringLiteral("抽出 %1 页").arg(pages.size());
+        return result;
+    }
+
+    qint64 totalBytes = 0;
+    QStringList made;
+    for (int i = 0; i < pages.size(); ++i) {
+        const QString name = OutputNaming::outputName(job.options.nameTemplate, base, QStringLiteral("pdf"),
+                                                      i + 1, pages.size());
+        const QString output = OutputNaming::uniquePath(QDir(root).filePath(name + QStringLiteral(".pdf")));
+        const QString error = runPages(output, QVector<int>{pages.at(i)});
+        if (!error.isEmpty()) {
+            for (const QString& path : made) QFile::remove(path);
+            return failure(QStringLiteral("pdf_split_failed"), error);
+        }
+        made << output;
+        totalBytes += QFileInfo(output).size();
+    }
+    ConversionResult result;
+    result.ok = true;
+    result.outputPath = root;
+    result.outputBytes = totalBytes;
+    result.note = QStringLiteral("拆成 %1 个单页 PDF").arg(made.size());
+    return result;
 }
 
 } // namespace convert
