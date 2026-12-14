@@ -7,18 +7,27 @@
 
 #include "core/config.h"
 #include "core/meminfo.h"
+#include "core/storage_scan.h"
 #include "core/theme.h"
+#include "core/version.h"
 #include "ui/module_card.h"
+#include "ui/sparkline.h"
+#include "ui/toast.h"
 
+#include <QDate>
 #include <QFrame>
 #include <QInputDialog>
 #include <QGridLayout>
+#include <QMouseEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTimer>
 #include <QVBoxLayout>
+
+#include <functional>
 
 namespace {
 
@@ -28,9 +37,26 @@ QLabel* makeLabel(const QString& text, const QString& objectName, QWidget* paren
     return label;
 }
 
-QFrame* makeStatTile(const QString& caption, QLabel** value, const QString& hintText,
-                     const QString& accent, QWidget* parent) {
-    auto* tile = new QFrame(parent);
+class StatCard : public QFrame {
+public:
+    explicit StatCard(QWidget* parent = nullptr) : QFrame(parent) {}
+    std::function<void()> onClick;
+
+protected:
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()) && onClick) {
+            onClick();
+        }
+        QFrame::mouseReleaseEvent(event);
+    }
+};
+
+StatCard* makeStatTile(const QString& caption, QLabel** value, QLabel** hintOut,
+                       const QString& hintText, const QString& accent,
+                       const std::function<void()>& onClick, QWidget* parent) {
+    auto* tile = new StatCard(parent);
+    tile->onClick = onClick;
+    tile->setCursor(Qt::PointingHandCursor);
     tile->setObjectName(QStringLiteral("StatTile"));
     auto* layout = new QVBoxLayout(tile);
     layout->setContentsMargins(16, 14, 16, 14);
@@ -51,6 +77,11 @@ QFrame* makeStatTile(const QString& caption, QLabel** value, const QString& hint
 
     auto* hint = makeLabel(hintText, QStringLiteral("Tiny"), tile);
     layout->addWidget(hint);
+    if (hintOut != nullptr) {
+        *hintOut = hint;
+    }
+    tile->setStyleSheet(QStringLiteral("QFrame#StatTile:hover{border:1px solid %1;}")
+                            .arg(theme::palette().accent.name()));
     return tile;
 }
 
@@ -107,7 +138,10 @@ OverviewPage::OverviewPage(Config* config, QWidget* parent)
     auto* heroButtons = new QHBoxLayout;
     auto* boostButton = new QPushButton(QStringLiteral("立即加速"), hero);
     boostButton->setObjectName(QStringLiteral("Primary"));
-    connect(boostButton, &QPushButton::clicked, this, &OverviewPage::boostRequested);
+    connect(boostButton, &QPushButton::clicked, this, [this] {
+        Toast::notify(this, QStringLiteral("开始加速内存…"), Toast::Info, 1800);
+        emit boostRequested();
+    });
     heroButtons->addWidget(boostButton);
 
     auto* ballButton = new QPushButton(QStringLiteral("打开悬浮球"), hero);
@@ -130,6 +164,9 @@ OverviewPage::OverviewPage(Config* config, QWidget* parent)
     m_heroDetail = makeLabel(QStringLiteral("读取中"), QStringLiteral("Faint"), hero);
     m_heroDetail->setAlignment(Qt::AlignRight);
     heroStatus->addWidget(m_heroDetail);
+    m_spark = new Sparkline(hero);
+    m_spark->setFixedSize(190, 46);
+    heroStatus->addWidget(m_spark, 0, Qt::AlignRight);
     m_heroHint = makeLabel(QStringLiteral("奶娃黄 = 今天的主色"), QStringLiteral("Tiny"), hero);
     m_heroHint->setAlignment(Qt::AlignRight);
     heroStatus->addWidget(m_heroHint);
@@ -138,13 +175,24 @@ OverviewPage::OverviewPage(Config* config, QWidget* parent)
 
     auto* stats = new QHBoxLayout;
     stats->setSpacing(12);
-    stats->addWidget(makeStatTile(QStringLiteral("可用内存"), &m_statMem, QStringLiteral("当前可分配"),
-                                  QStringLiteral("#F4F5F7"), content), 1);
-    stats->addWidget(makeStatTile(QStringLiteral("上次加速"), &m_statBoost, QStringLiteral("普通加速，不杀进程"),
-                                  QStringLiteral("#63C98B"), content), 1);
-    stats->addWidget(makeStatTile(QStringLiteral("加速球"), &m_statAvail, QStringLiteral("悬浮球默认关闭"),
-                                  QStringLiteral("#F5C451"), content), 1);
+    stats->addWidget(makeStatTile(QStringLiteral("内存"), &m_memValue, &m_memHint,
+                                  QStringLiteral("5 秒刷新 · 点开加速球"), QStringLiteral("#F4F5F7"),
+                                  [this] { emit ballRequested(); }, content), 1);
+    stats->addWidget(makeStatTile(QStringLiteral("C 盘"), &m_diskValue, &m_diskHint,
+                                  QStringLiteral("点开清理"), QStringLiteral("#63C98B"),
+                                  [this] { emit diskRequested(); }, content), 1);
+    stats->addWidget(makeStatTile(QStringLiteral("剪贴板"), &m_clipValue, &m_clipHint,
+                                  QStringLiteral("点开历史"), QStringLiteral("#7FB4E8"),
+                                  [this] { emit clipboardRequested(); }, content), 1);
+    stats->addWidget(makeStatTile(QStringLiteral("版本"), &m_versionValue, &m_versionHint,
+                                  QStringLiteral("检查更新"), theme::palette().accent.name(),
+                                  [this] { emit updateRequested(); }, content), 1);
     layout->addLayout(stats);
+
+    m_diskTimer = new QTimer(this);
+    m_diskTimer->setInterval(60 * 1000);
+    connect(m_diskTimer, &QTimer::timeout, this, &OverviewPage::refreshDisk);
+    m_diskTimer->start();
 
     auto* commonRow = new QHBoxLayout;
     commonRow->addWidget(makeLabel(QStringLiteral("功能"), QStringLiteral("SectionTitle"), content));
@@ -237,7 +285,11 @@ void OverviewPage::reload() {
     refreshPins();
     const QString name = m_config->getString(QStringLiteral("workbench.user_name"), QStringLiteral("书写晴天")).trimmed();
     m_userName->setText(name.isEmpty() ? QStringLiteral("书写晴天") : name);
-    m_statAvail->setText(m_config->getBool(QStringLiteral("ball.enabled"), false) ? QStringLiteral("已开启") : QStringLiteral("默认关"));
+    refreshDisk();
+    m_versionValue->setText(QStringLiteral("v%1").arg(QString::fromLatin1(app::VERSION)));
+    const QString latest = m_config->getString(QStringLiteral("update.latest_tag"));
+    m_versionHint->setText(latest.isEmpty() ? QStringLiteral("检查更新")
+                                            : QStringLiteral("最新 %1").arg(latest));
 
     const MemInfo info = readMemInfo();
     if (!info.valid) {
@@ -249,13 +301,43 @@ void OverviewPage::reload() {
     const quint64 used = info.totalBytes > info.availBytes ? info.totalBytes - info.availBytes : 0;
     m_heroPercent->setText(QStringLiteral("%1%").arg(info.percent));
     m_heroDetail->setText(QStringLiteral("%1 / %2").arg(formatBytes(used), formatBytes(info.totalBytes)));
-    m_statMem->setText(formatBytes(info.availBytes));
-    m_statBoost->setText(QStringLiteral("待运行"));
+    m_memValue->setText(formatBytes(info.availBytes));
+    m_memHint->setText(QStringLiteral("可用 · 点开加速球"));
+}
+
+void OverviewPage::setMemorySample(int percent, quint64 usedMB, quint64 totalMB,
+                                   const QVector<int>& history) {
+    m_heroPercent->setText(QStringLiteral("%1%").arg(percent));
+    m_heroDetail->setText(QStringLiteral("%1 / %2")
+                              .arg(formatBytes(usedMB * 1024ULL * 1024ULL),
+                                   formatBytes(totalMB * 1024ULL * 1024ULL)));
+    const quint64 avail = totalMB > usedMB ? totalMB - usedMB : 0;
+    m_memValue->setText(formatBytes(avail * 1024ULL * 1024ULL));
+    m_memHint->setText(QStringLiteral("可用 · 点开加速球"));
+    if (m_spark != nullptr) m_spark->setValues(history);
+}
+
+void OverviewPage::refreshDisk() {
+    const storage_scan::VolumeInfo volume = storage_scan::volumeInfo(QStringLiteral("C:/"));
+    if (!volume.valid) {
+        m_diskValue->setText(QStringLiteral("—"));
+        m_diskHint->setText(QStringLiteral("读取失败"));
+        return;
+    }
+    m_diskValue->setText(QStringLiteral("%1%").arg(volume.usedPercent));
+    m_diskHint->setText(QStringLiteral("已用 %1 / %2")
+                            .arg(storage_scan::humanSize(volume.used), storage_scan::humanSize(volume.total)));
+}
+
+void OverviewPage::setClipboardSummary(int today, int total, qint64 bytes) {
+    m_clipValue->setText(QStringLiteral("今日 %1 条").arg(today));
+    m_clipHint->setText(QStringLiteral("共 %1 条 / %2")
+                            .arg(total)
+                            .arg(storage_scan::humanSize(bytes)));
 }
 
 void OverviewPage::setBoostSummary(const QString& text) {
     m_lastBoost->setText(text);
-    m_statBoost->setText(QStringLiteral("已完成"));
 }
 
 void OverviewPage::refreshPins() {

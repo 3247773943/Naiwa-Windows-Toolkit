@@ -62,6 +62,7 @@ private:
     projector::Params paramsFromUi() const;
     void loadParams();
     void saveParams();
+    QString ensureRecordDir();
     const projector::Device* selectedDevice() const;
     QString deviceLabel(const projector::Device& device) const;
     void refreshDevices(bool force = false);
@@ -116,6 +117,8 @@ private:
     bool m_embedded = false;
     bool m_refreshing = false;
     bool m_wirelessBusy = false;
+    bool m_allowWireless = false;
+    QString m_allowedWirelessSerial;
     bool m_guideShown = false;
     qint64 m_lastRefreshMs = 0;
     double m_lastFps = 0.0;
@@ -124,6 +127,7 @@ private:
 
     QLabel* m_toolsLabel = nullptr;
     QLabel* m_deviceHint = nullptr;
+    QLabel* m_deviceFound = nullptr;
     QLabel* m_stateLabel = nullptr;
     QLabel* m_errorLabel = nullptr;
     QLabel* m_audioHint = nullptr;
@@ -141,6 +145,13 @@ private:
     QCheckBox* m_osdFpsBox = nullptr;
     QCheckBox* m_osdTrafficBox = nullptr;
     QCheckBox* m_mediaKeysBox = nullptr;
+    QCheckBox* m_recordBox = nullptr;
+    QLineEdit* m_recordDirEdit = nullptr;
+    QLabel* m_recordHint = nullptr;
+    QPushButton* m_recordChooseButton = nullptr;
+    QPushButton* m_recordOpenButton = nullptr;
+    QString m_recordDir;
+    QString m_lastRecordingPath;
     QPushButton* m_refreshButton = nullptr;
     QPushButton* m_renameButton = nullptr;
     QPushButton* m_startButton = nullptr;

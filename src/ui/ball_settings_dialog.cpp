@@ -2,6 +2,7 @@
 #include "ui/ball_settings_dialog.h"
 
 #include "ui/page_header.h"
+#include "ui/toast.h"
 
 #include "core/config.h"
 #include "core/log.h"
@@ -15,6 +16,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -102,6 +104,24 @@ void BallSettingsDialog::buildUi() {
     m_minInterval->setMinimumWidth(120);
     deepForm->addRow(QStringLiteral("两次加速最小间隔"), m_minInterval);
 
+    m_autoBoost = new QCheckBox(QStringLiteral("内存到阈值时自动普通加速"), deep);
+    deepForm->addRow(QString(), m_autoBoost);
+    m_autoThreshold = new QSpinBox(deep);
+    m_autoThreshold->setRange(70, 95);
+    m_autoThreshold->setSuffix(QStringLiteral(" %"));
+    m_autoThreshold->setMinimumWidth(120);
+    deepForm->addRow(QStringLiteral("触发阈值"), m_autoThreshold);
+    m_autoCooldown = new QSpinBox(deep);
+    m_autoCooldown->setRange(60, 1800);
+    m_autoCooldown->setSingleStep(30);
+    m_autoCooldown->setSuffix(QStringLiteral(" 秒"));
+    m_autoCooldown->setMinimumWidth(120);
+    deepForm->addRow(QStringLiteral("两次自动加速间隔"), m_autoCooldown);
+    auto* autoTip = new QLabel(QStringLiteral("全屏游戏、演示或系统忙的时候不触发；同一分钟内最多一次。"), deep);
+    autoTip->setObjectName(QStringLiteral("Muted"));
+    autoTip->setWordWrap(true);
+    deepForm->addRow(autoTip);
+
     m_serviceState = new QLabel(deep);
     m_serviceState->setObjectName(QStringLiteral("Accent"));
     deepForm->addRow(QStringLiteral("服务状态"), m_serviceState);
@@ -173,10 +193,15 @@ void BallSettingsDialog::buildUi() {
     connect(m_bubble, &QCheckBox::toggled, this, [this](bool on) {
         saveValue(QStringLiteral("skin.bubble"), on);
         saveValue(QStringLiteral("ball.bubble"), on);
+        Toast::notify(this, on ? QStringLiteral("悬浮时显示内存气泡：已开启。")
+                               : QStringLiteral("悬浮时显示内存气泡：已关闭。"),
+                     Toast::Info, 2000);
     });
     connect(m_sound, &QCheckBox::toggled, this, [this](bool on) {
         saveValue(QStringLiteral("skin.sound"), on);
         saveValue(QStringLiteral("ball.sound"), on);
+        Toast::notify(this, on ? QStringLiteral("动画声音：已开启。") : QStringLiteral("动画声音：已关闭。"),
+                     Toast::Info, 2000);
     });
     connect(m_volume, &QSlider::valueChanged, this, [this](int v) {
         m_volumeValue->setText(QStringLiteral("%1%").arg(v));
@@ -193,8 +218,26 @@ void BallSettingsDialog::buildUi() {
     connect(m_minInterval, &QSpinBox::valueChanged, this, [this](int v) {
         saveValue(QStringLiteral("boost.min_interval_ms"), v);
     });
+    connect(m_autoBoost, &QCheckBox::toggled, this, [this](bool on) {
+        saveValue(QStringLiteral("boost.auto_enabled"), on);
+        m_autoThreshold->setEnabled(on);
+        m_autoCooldown->setEnabled(on);
+        emit settingsChanged();
+        Toast::notify(this, on ? QStringLiteral("内存自动加速：已开启。") : QStringLiteral("内存自动加速：已关闭。"),
+                     Toast::Info, 2000);
+    });
+    connect(m_autoThreshold, &QSpinBox::valueChanged, this, [this](int v) {
+        saveValue(QStringLiteral("boost.auto_threshold"), v);
+    });
+    connect(m_autoCooldown, &QSpinBox::valueChanged, this, [this](int v) {
+        saveValue(QStringLiteral("boost.auto_cooldown_s"), v);
+    });
     connect(m_install, &QPushButton::clicked, this, [this] {
-        emit serviceActionRequested(m_service.installed ? QStringLiteral("repair") : QStringLiteral("install"));
+        const bool installed = m_service.installed;
+        Toast::notify(this,
+                      installed ? QStringLiteral("正在修复加速服务…") : QStringLiteral("正在安装加速服务…"),
+                      Toast::Info, 2000);
+        emit serviceActionRequested(installed ? QStringLiteral("repair") : QStringLiteral("install"));
     });
     connect(m_start, &QPushButton::clicked, this, [this] { emit serviceActionRequested(QStringLiteral("start")); });
     connect(m_check, &QPushButton::clicked, this, [this] {
@@ -206,6 +249,10 @@ void BallSettingsDialog::buildUi() {
 }
 
 void BallSettingsDialog::syncFromConfig() {
+    // 载入配置和恢复默认值时不要弹「已开启/已关闭」，只有用户动手才提示。
+    const QSignalBlocker bubbleBlocker(m_bubble);
+    const QSignalBlocker soundBlocker(m_sound);
+    const QSignalBlocker autoBoostBlocker(m_autoBoost);
     m_size->setValue(m_config->getInt(QStringLiteral("ball.size"), 88));
     m_sizeValue->setText(QStringLiteral("%1 px").arg(m_size->value()));
     m_bubble->setChecked(m_config->getBool(QStringLiteral("skin.bubble"), true));
@@ -219,6 +266,12 @@ void BallSettingsDialog::syncFromConfig() {
     int strengthIndex = m_strength->findData(strength);
     m_strength->setCurrentIndex(strengthIndex >= 0 ? strengthIndex : 1);
     m_minInterval->setValue(m_config->getInt(QStringLiteral("boost.min_interval_ms"), 800));
+    const bool autoOn = m_config->getBool(QStringLiteral("boost.auto_enabled"), false);
+    m_autoBoost->setChecked(autoOn);
+    m_autoThreshold->setValue(m_config->getInt(QStringLiteral("boost.auto_threshold"), 85));
+    m_autoCooldown->setValue(m_config->getInt(QStringLiteral("boost.auto_cooldown_s"), 300));
+    m_autoThreshold->setEnabled(autoOn);
+    m_autoCooldown->setEnabled(autoOn);
 }
 
 void BallSettingsDialog::saveValue(const QString& key, const QVariant& value) {
@@ -234,6 +287,9 @@ void BallSettingsDialog::resetDefaults() {
     m_config->set(QStringLiteral("ball.start_mode"), QStringLiteral("follow"));
     m_config->set(QStringLiteral("boost.deep_strength"), QStringLiteral("standard"));
     m_config->set(QStringLiteral("boost.min_interval_ms"), 800);
+    m_config->set(QStringLiteral("boost.auto_enabled"), false);
+    m_config->set(QStringLiteral("boost.auto_threshold"), 85);
+    m_config->set(QStringLiteral("boost.auto_cooldown_s"), 300);
     m_config->save();
     syncFromConfig();
     emit settingsChanged();

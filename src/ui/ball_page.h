@@ -3,12 +3,14 @@
 #include "services/boost_gateway.h"
 #include "services/deep_client.h"
 
+#include <QVector>
 #include <QWidget>
 
 class Config;
 class QComboBox;
 class QLabel;
 class QPushButton;
+class Sparkline;
 
 class BallPage : public QWidget {
     Q_OBJECT
@@ -17,6 +19,7 @@ public:
     explicit BallPage(Config* config, QWidget* parent = nullptr);
 
     void refresh();
+    void setMemoryHistory(const QVector<int>& history, int percent, quint64 usedMB, quint64 totalMB);
     void showOutcome(const BoostOutcome& outcome);
     void showDeepNote(const QString& note);
     void setBallVisible(bool visible);
@@ -36,6 +39,8 @@ private:
 
     Config* m_config = nullptr;
     QLabel* m_state = nullptr;
+    QLabel* m_memoryNow = nullptr;
+    Sparkline* m_spark = nullptr;
     QLabel* m_skin = nullptr;
     QPushButton* m_toggle = nullptr;
     QPushButton* m_settings = nullptr;

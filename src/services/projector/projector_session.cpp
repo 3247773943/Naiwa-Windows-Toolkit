@@ -110,6 +110,15 @@ bool ProjectorSession::start(const Device& device, const Params& params, QString
     m_statsBusy = false;
     m_windowAttempts = 0;
     m_stopping = false;
+    m_recordPath = params.recordPath;
+    m_recordingReported = m_recordPath.isEmpty();
+    if (!m_recordPath.isEmpty()) {
+        const QFileInfo recordInfo(m_recordPath);
+        QDir recordDir = recordInfo.absoluteDir();
+        if (!recordDir.exists() && !recordDir.mkpath(QStringLiteral("."))) {
+            projector_paths::appendLog(QStringLiteral("录像目录创建失败 %1").arg(recordDir.absolutePath()));
+        }
+    }
     m_windowHandle = 0;
     m_windowGone = false;
     m_watchTimer->stop();
@@ -185,6 +194,7 @@ void ProjectorSession::onFinished(int exitCode, QProcess::ExitStatus status) {
         (m_windowHandle != 0 && !WindowHost::valid(m_windowHandle));
     const QString raw = QString::fromUtf8(m_stderrBuffer).trimmed();
     if (windowGone) {
+        finishRecording();
         m_windowHandle = 0;
         m_windowGone = false;
         m_serial.clear();
@@ -202,6 +212,7 @@ void ProjectorSession::onFinished(int exitCode, QProcess::ExitStatus status) {
         setState(SessionState::Error, message);
         emit errorOccurred(message);
     }
+    finishRecording();
     m_windowHandle = 0;
     m_windowGone = false;
     m_serial.clear();
@@ -344,6 +355,7 @@ void ProjectorSession::stop() {
         }
     }
     closeJob();
+    finishRecording();
     const bool wasActive = m_state == SessionState::Connecting || m_state == SessionState::Connected;
     m_serial.clear();
     m_device = Device();
@@ -354,6 +366,22 @@ void ProjectorSession::stop() {
         setState(SessionState::Idle, QStringLiteral("空闲。"));
     }
     projector_paths::appendLog(QStringLiteral("投屏已停止"));
+}
+
+void ProjectorSession::finishRecording() {
+    if (m_recordingReported || m_recordPath.isEmpty()) return;
+    m_recordingReported = true;
+    const QFileInfo info(m_recordPath);
+    if (!info.exists()) {
+        projector_paths::appendLog(QStringLiteral("录像未生成 %1").arg(m_recordPath));
+        return;
+    }
+    if (info.size() <= 0) {
+        projector_paths::appendLog(QStringLiteral("录像文件为空 %1").arg(m_recordPath));
+        return;
+    }
+    projector_paths::appendLog(QStringLiteral("录像已保存 %1 %2 字节").arg(info.absoluteFilePath()).arg(info.size()));
+    emit recordingSaved(info.absoluteFilePath(), info.size());
 }
 
 void ProjectorSession::closeJob() {

@@ -3,13 +3,63 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QStandardPaths>
+
+namespace {
+
+bool usable(const QString& path) {
+    if (path.isEmpty()) {
+        return false;
+    }
+    if (!QDir().mkpath(path)) {
+        return false;
+    }
+    QFile probe(QDir(path).filePath(QStringLiteral(".write-probe")));
+    if (!probe.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    probe.close();
+    probe.remove();
+    return true;
+}
+
+QString resolveDataDir() {
+    // 备忘：优先级固定，别在别处再拼一套路径。
+    const QString env = QDir::fromNativeSeparators(qEnvironmentVariable("NAIWA_DATA_DIR")).trimmed();
+    if (!env.isEmpty() && usable(env)) {
+        return QDir(env).absolutePath();
+    }
+    const QString flag = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("portable.flag"));
+    if (QFileInfo::exists(flag)) {
+        const QString portable = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("data"));
+        if (usable(portable)) {
+            return QDir(portable).absolutePath();
+        }
+    }
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    return QDir(base).filePath(QStringLiteral("NaiwaWorkbench"));
+}
+
+} // namespace
 
 namespace paths {
 
 QString dataDir() {
-    const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-    return QDir(base).filePath(QStringLiteral("NaiwaWorkbench"));
+    static const QString dir = resolveDataDir();
+    return dir;
+}
+
+bool portable() {
+    return QFileInfo::exists(portableFlagFile())
+        && QFileInfo(dataDir()).absoluteFilePath().startsWith(
+               QFileInfo(QCoreApplication::applicationDirPath()).absoluteFilePath() + QLatin1Char('/'),
+               Qt::CaseInsensitive);
+}
+
+QString portableFlagFile() {
+    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("portable.flag"));
 }
 
 QString configDir() {

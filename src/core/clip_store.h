@@ -77,6 +77,11 @@ public:
     int clearAll(bool includeFavorites, bool includePinned);
     QHash<QString, qint64> stats() const;
 
+    // 备份/恢复前把 WAL 写回主库，恢复时临时关掉连接，完事再打开。
+    bool checkpoint();
+    bool suspend();
+    bool resume();
+
 private:
     bool open();
     void migrate();

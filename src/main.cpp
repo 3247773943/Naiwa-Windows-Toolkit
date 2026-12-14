@@ -11,13 +11,16 @@
 #include "core/cursor_update.h"
 #include "core/deep_boost.h"
 #include "core/log.h"
+#include "core/memory_monitor.h"
 #include "core/meminfo.h"
 #include "core/paths.h"
 #include "core/projector_paths.h"
+#include "core/backup.h"
 #include "core/service_host.h"
 #include "core/storage_scan.h"
 #include "core/theme.h"
 #include "core/update_checker.h"
+#include "core/update_install.h"
 #include "core/version.h"
 #include "services/boost_gateway.h"
 #include "services/convert/archive_engine.h"
@@ -30,6 +33,7 @@
 #include "services/convert/pdf_render.h"
 #include "services/convert/presets.h"
 #include "services/deep_client.h"
+#include "services/junkscan.h"
 #include "services/projector/adb_client.h"
 #include "services/projector/projector_types.h"
 #include "services/projector/scrcpy_engine.h"
@@ -54,7 +58,9 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QPainter>
+#include <QCryptographicHash>
 #include <QProcess>
+#include <QPushButton>
 #include <QStringList>
 #include <QSystemTrayIcon>
 #include <QTemporaryDir>
@@ -244,7 +250,7 @@ int runSelfTest() {
     Config config(temp.filePath(QStringLiteral("config.json")));
     config.load();
     check(config.getBool(QStringLiteral("workbench.autostart")), QStringLiteral("默认工作台自启"));
-    check(!config.getBool(QStringLiteral("ball.enabled")), QStringLiteral("默认悬浮球关闭"));
+    check(config.getBool(QStringLiteral("ball.enabled")), QStringLiteral("默认悬浮球打开"));
     check(config.getString(QStringLiteral("ball.start_mode")) == QStringLiteral("follow"),
           QStringLiteral("默认悬浮球跟随"));
     check(config.getString(QStringLiteral("clipboard.listen_mode")) == QStringLiteral("resident"),
@@ -602,6 +608,11 @@ int runCleanSelfTest() {
     const storage_scan::VolumeInfo volume = storage_scan::volumeInfo(QStringLiteral("C:/"));
     check(volume.valid && volume.total > 0, QStringLiteral("C 盘容量读取"),
           QStringLiteral("total=%1 free=%2").arg(volume.total).arg(volume.free));
+
+    const junkscan::JunkReport cancelledJunk =
+        junkscan::scan(false, clean_exec::ProgressFn(), []() { return true; });
+    check(cancelledJunk.cancelled, QStringLiteral("扫描取消标志能传回界面"),
+          QStringLiteral("cancelled=%1").arg(cancelledJunk.cancelled ? 1 : 0));
 
     const storage_scan::StorageReport storage = storage_scan::analyze(QStringLiteral("C:/"), 12000);
     check(storage.scanned && !storage.topDirs.isEmpty(), QStringLiteral("C 盘顶层目录统计"),
@@ -1000,6 +1011,179 @@ int runConvertSelfTest() {
     return failed == 0 ? 0 : 1;
 }
 
+int runMemoryPolicySelfTest() {
+    QStringList lines;
+    int failed = 0;
+    const auto check = [&](bool ok, const QString& label) {
+        lines << (ok ? QStringLiteral("PASS ") : QStringLiteral("FAIL ")) + label;
+        if (!ok) ++failed;
+    };
+    const qint64 now = 1700000000000LL;
+    check(!memory_policy::shouldAutoBoost(60, 0, now, false, 85, 300, false), QStringLiteral("低于阈值不触发"));
+    check(memory_policy::shouldAutoBoost(90, 0, now, false, 85, 300, false), QStringLiteral("达到阈值首次触发"));
+    check(!memory_policy::shouldAutoBoost(90, now - 100000, now, false, 85, 300, false), QStringLiteral("冷却中不重复触发"));
+    check(memory_policy::shouldAutoBoost(90, now - 301000, now, false, 85, 300, false), QStringLiteral("冷却结束可以再触发"));
+    check(!memory_policy::shouldAutoBoost(90, 0, now, true, 85, 300, false), QStringLiteral("系统忙不触发"));
+    check(!memory_policy::shouldAutoBoost(90, 0, now, false, 85, 300, true), QStringLiteral("全屏或演示不触发"));
+
+    MemoryMonitor monitor;
+    monitor.start(50);
+    QEventLoop loop;
+    QTimer::singleShot(300, &loop, &QEventLoop::quit);
+    loop.exec();
+    monitor.stop();
+    check(monitor.currentPercent() > 0 && monitor.currentPercent() <= 100, QStringLiteral("内存采样在 0-100 之间"));
+    check(!monitor.percentHistory().isEmpty(), QStringLiteral("内存趋势有历史点"));
+
+    lines << QStringLiteral("----") << QStringLiteral("version=%1").arg(QString::fromLatin1(app::VERSION))
+          << QStringLiteral("failed=%1").arg(failed);
+    QFile file(QDir(paths::dataDir()).filePath(QStringLiteral("memory-policy-selftest.txt")));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) file.write(lines.join(QLatin1Char('\n')).toUtf8());
+    return failed == 0 ? 0 : 1;
+}
+
+int runPathsSelfTest() {
+    QStringList lines;
+    int failed = 0;
+    const auto check = [&](bool ok, const QString& label, const QString& detail = QString()) {
+        lines << (ok ? QStringLiteral("PASS ") : QStringLiteral("FAIL ")) + label +
+                     (detail.isEmpty() ? QString() : QStringLiteral("  ") + detail);
+        if (!ok) ++failed;
+    };
+    check(!paths::dataDir().isEmpty() && QDir(paths::dataDir()).exists(), QStringLiteral("数据目录可用"), paths::dataDir());
+    check(paths::configFile().endsWith(QStringLiteral("config/配置.json")), QStringLiteral("配置文件路径"), paths::configFile());
+    check(paths::portable() == QFileInfo::exists(paths::portableFlagFile()), QStringLiteral("便携标记与数据目录一致"),
+          QStringLiteral("portable=%1 flag=%2").arg(paths::portable()).arg(paths::portableFlagFile()));
+    check(!backup::defaultFileName().isEmpty(), QStringLiteral("备份默认文件名"), backup::defaultFileName());
+    check(QDir(paths::configDir()).exists() && QDir(paths::clipboardDir()).exists(), QStringLiteral("配置与剪贴板目录存在"));
+
+    QTemporaryDir backupDir;
+    const QString zip = QDir(backupDir.path()).filePath(QStringLiteral("backup.zip"));
+    const backup::Result exported = backup::exportData(zip, false);
+    check(exported.ok && QFileInfo(zip).size() > 0, QStringLiteral("配置备份导出"), exported.message);
+    QString backupError;
+    check(backup::validate(zip, &backupError), QStringLiteral("备份包校验"), backupError);
+    const QString junk = QDir(backupDir.path()).filePath(QStringLiteral("junk.zip"));
+    QFile junkFile(junk);
+    if (junkFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) junkFile.write("not a zip");
+    junkFile.close();
+    check(!backup::validate(junk, &backupError), QStringLiteral("坏备份被拒绝"), backupError);
+
+    lines << QStringLiteral("----") << QStringLiteral("version=%1").arg(QString::fromLatin1(app::VERSION))
+          << QStringLiteral("failed=%1").arg(failed);
+    QFile file(QDir(paths::dataDir()).filePath(QStringLiteral("paths-selftest.txt")));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) file.write(lines.join(QLatin1Char('\n')).toUtf8());
+    return failed == 0 ? 0 : 1;
+}
+
+int runStorageScanSelfTest() {
+    QStringList lines;
+    int failed = 0;
+    const auto check = [&](bool ok, const QString& label, const QString& detail = QString()) {
+        lines << (ok ? QStringLiteral("PASS ") : QStringLiteral("FAIL ")) + label +
+                     (detail.isEmpty() ? QString() : QStringLiteral("  ") + detail);
+        if (!ok) ++failed;
+    };
+    QTemporaryDir temp;
+    check(temp.isValid(), QStringLiteral("临时目录可用"));
+    if (temp.isValid()) {
+        const QString big = QDir(temp.path()).filePath(QStringLiteral("big.bin"));
+        QFile file(big);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write(QByteArray(2 * 1024 * 1024, 'N'));
+        }
+        file.close();
+        const storage_scan::LargeFileReport report =
+            storage_scan::scanLargeFiles(temp.path(), 1024 * 1024, 10, 5000);
+        check(report.files.size() == 1 && report.files.first().path.endsWith(QStringLiteral("big.bin")),
+              QStringLiteral("找到大文件"), QStringLiteral("files=%1 scanned=%2").arg(report.files.size()).arg(report.scanned));
+        check(report.scanned && report.elapsedMs >= 0, QStringLiteral("扫描正常结束"));
+        const storage_scan::LargeFileReport cancelled =
+            storage_scan::scanLargeFiles(temp.path(), 1024 * 1024, 10, 5000, [] { return true; });
+        check(cancelled.cancelled || cancelled.files.isEmpty(), QStringLiteral("取消后不继续扫描"));
+    }
+    lines << QStringLiteral("----") << QStringLiteral("version=%1").arg(QString::fromLatin1(app::VERSION))
+          << QStringLiteral("failed=%1").arg(failed);
+    QFile file(QDir(paths::dataDir()).filePath(QStringLiteral("storage-scan-selftest.txt")));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) file.write(lines.join(QLatin1Char('\n')).toUtf8());
+    return failed == 0 ? 0 : 1;
+}
+
+int runUpdateAssetsSelfTest() {
+    QStringList lines;
+    int failed = 0;
+    const auto check = [&](bool ok, const QString& label, const QString& detail = QString()) {
+        lines << (ok ? QStringLiteral("PASS ") : QStringLiteral("FAIL ")) + label +
+                     (detail.isEmpty() ? QString() : QStringLiteral("  ") + detail);
+        if (!ok) ++failed;
+    };
+    QTemporaryDir temp;
+    const QString probe = QDir(temp.path()).filePath(QStringLiteral("payload.bin"));
+    QFile file(probe);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) file.write("abc");
+    file.close();
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash("abc", QCryptographicHash::Sha256).toHex());
+
+    UpdateInfo info;
+    UpdateAsset setup;
+    setup.name = QStringLiteral("NaiwaWorkbench-1.0.0.5-setup.exe");
+    setup.size = 3;
+    setup.url = QStringLiteral("https://github.com/SXQT-KING/Naiwa-Windows-Toolkit/releases/download/v1.0.0.5/setup.exe");
+    setup.digest = QStringLiteral("sha256:") + hash;
+    UpdateAsset portable = setup;
+    portable.name = QStringLiteral("NaiwaWorkbench-portable-v1.0.0.5.zip");
+    info.assets = {setup, portable};
+    check(update_install::chooseAsset(info, false) != nullptr &&
+              update_install::chooseAsset(info, false)->name == setup.name, QStringLiteral("安装版选择 setup"));
+    check(update_install::chooseAsset(info, true) != nullptr &&
+              update_install::chooseAsset(info, true)->name == portable.name, QStringLiteral("便携版选择 zip"));
+    check(update_install::digestHex(setup.digest).size() == 64, QStringLiteral("digest 解析"));
+    check(update_install::allowedUrl(setup.url), QStringLiteral("GitHub 地址允许"));
+    check(!update_install::allowedUrl(QStringLiteral("http://github.com/a")), QStringLiteral("http 地址拒绝"));
+    check(!update_install::allowedUrl(QStringLiteral("https://example.com/a")), QStringLiteral("陌生域名拒绝"));
+    check(update_install::verifyFile(probe, setup, nullptr), QStringLiteral("文件哈希校验通过"));
+    setup.size = 4;
+    check(!update_install::verifyFile(probe, setup, nullptr), QStringLiteral("大小不符拒绝"));
+    setup.size = 3;
+    setup.digest = QStringLiteral("sha256:") + QString(64, QLatin1Char('0'));
+    check(!update_install::verifyFile(probe, setup, nullptr), QStringLiteral("哈希不符拒绝"));
+
+    lines << QStringLiteral("----") << QStringLiteral("version=%1").arg(QString::fromLatin1(app::VERSION))
+          << QStringLiteral("failed=%1").arg(failed);
+    QFile out(QDir(paths::dataDir()).filePath(QStringLiteral("update-assets-selftest.txt")));
+    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) out.write(lines.join(QLatin1Char('\n')).toUtf8());
+    return failed == 0 ? 0 : 1;
+}
+
+int runProjectorRecordSelfTest() {
+    QStringList lines;
+    int failed = 0;
+    const auto check = [&](bool ok, const QString& label, const QString& detail = QString()) {
+        lines << (ok ? QStringLiteral("PASS ") : QStringLiteral("FAIL ")) + label +
+                     (detail.isEmpty() ? QString() : QStringLiteral("  ") + detail);
+        if (!ok) ++failed;
+    };
+    projector::Params params;
+    params.recordPath = QStringLiteral("C:/Users/Public/投屏 测试.mp4");
+    const QStringList args = projector::ScrcpyEngine::buildArgs(
+        QStringLiteral("SERIAL"), params, QStringLiteral("投屏"), QStringLiteral("scrcpy.exe"));
+    const int recordAt = args.indexOf(QStringLiteral("--record"));
+    check(recordAt >= 0 && recordAt + 1 < args.size() && args.at(recordAt + 1) == params.recordPath,
+          QStringLiteral("录屏参数带路径"));
+    check(args.contains(QStringLiteral("--record-format")) &&
+              args.at(args.indexOf(QStringLiteral("--record-format")) + 1) == QStringLiteral("mp4"),
+          QStringLiteral("录屏格式 mp4"));
+    projector::Params none;
+    const QStringList plain = projector::ScrcpyEngine::buildArgs(
+        QStringLiteral("SERIAL"), none, QStringLiteral("投屏"), QStringLiteral("scrcpy.exe"));
+    check(!plain.contains(QStringLiteral("--record")), QStringLiteral("未勾选时不录屏"));
+    lines << QStringLiteral("----") << QStringLiteral("version=%1").arg(QString::fromLatin1(app::VERSION))
+          << QStringLiteral("failed=%1").arg(failed) << QStringLiteral("device=skipped");
+    QFile out(QDir(paths::dataDir()).filePath(QStringLiteral("projector-record-selftest.txt")));
+    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) out.write(lines.join(QLatin1Char('\n')).toUtf8());
+    return failed == 0 ? 0 : 1;
+}
+
 int main(int argc, char* argv[]) {
     // 提醒（Qt）：--service 必须在 QApplication 之前；服务是 LocalSystem 的 windowed exe，不能碰 GUI。
     const QStringList rawArgs = wideArguments();
@@ -1126,6 +1310,21 @@ int main(int argc, char* argv[]) {
             file.write(report.join(QLatin1Char('\n')).toUtf8());
         }
         return failed == 0 ? 0 : 1;
+    }
+    if (args.contains(QStringLiteral("--memory-policy-selftest"))) {
+        return runMemoryPolicySelfTest();
+    }
+    if (args.contains(QStringLiteral("--paths-selftest"))) {
+        return runPathsSelfTest();
+    }
+    if (args.contains(QStringLiteral("--storage-scan-selftest"))) {
+        return runStorageScanSelfTest();
+    }
+    if (args.contains(QStringLiteral("--update-assets-selftest"))) {
+        return runUpdateAssetsSelfTest();
+    }
+    if (args.contains(QStringLiteral("--projector-record-selftest"))) {
+        return runProjectorRecordSelfTest();
     }
     if (args.contains(QStringLiteral("--clean-selftest"))) {
         return runCleanSelfTest();
@@ -1277,32 +1476,103 @@ int main(int argc, char* argv[]) {
             window.captureBallSettings(QDir(dir).filePath(QStringLiteral("ball-settings.png")));
             window.closeBallSettings();
             window.showPage(QStringLiteral("clean"));
-            QElapsedTimer cleanClock;
-            cleanClock.start();
-            // 备忘：扫描是异步的，先等它真正跑起来，再等它结束；冷启动可能超过半分钟。
-            while (!window.cleanBusy() && cleanClock.elapsed() < 3000) {
-                QEventLoop startWait;
-                QTimer::singleShot(100, &startWait, &QEventLoop::quit);
-                startWait.exec();
-            }
-            while (window.cleanBusy() && cleanClock.elapsed() < 120000) {
-                QEventLoop cleanWait;
-                QTimer::singleShot(150, &cleanWait, &QEventLoop::quit);
-                cleanWait.exec();
-            }
             QApplication::processEvents();
-            window.grab().save(QDir(dir).filePath(QStringLiteral("clean.png")));
+            {
+                // 页面淡入 120ms，等它结束再抓未扫描状态。
+                QEventLoop settle;
+                QTimer::singleShot(240, &settle, &QEventLoop::quit);
+                settle.exec();
+            }
+            window.grab().save(QDir(dir).filePath(QStringLiteral("clean-unscanned.png")));
+            auto* scanCta = window.findChild<QPushButton*>(QStringLiteral("ScanCta"));
+            if (scanCta != nullptr) {
+                scanCta->click();
+                QElapsedTimer cleanClock;
+                cleanClock.start();
+                while (!window.cleanBusy() && cleanClock.elapsed() < 3000) {
+                    QEventLoop startWait;
+                    QTimer::singleShot(50, &startWait, &QEventLoop::quit);
+                    startWait.exec();
+                }
+                {
+                    QEventLoop scanSettle;
+                    QTimer::singleShot(280, &scanSettle, &QEventLoop::quit);
+                    scanSettle.exec();
+                }
+                QApplication::processEvents();
+                window.grab().save(QDir(dir).filePath(QStringLiteral("clean-scanning.png")));
+                bool scanPaused = false;
+                if (window.cleanBusy()) {
+                    // 同一个按钮点第二下：暂停当前扫描，保留已扫到的内容。
+                    scanCta->click();
+                    scanPaused = true;
+                    while (window.cleanBusy() && cleanClock.elapsed() < 120000) {
+                        QEventLoop pauseWait;
+                        QTimer::singleShot(100, &pauseWait, &QEventLoop::quit);
+                        pauseWait.exec();
+                    }
+                    QApplication::processEvents();
+                    window.grab().save(QDir(dir).filePath(QStringLiteral("clean-paused.png")));
+                }
+                if (scanPaused) {
+                    scanCta->click();
+                }
+                while (window.cleanBusy() && cleanClock.elapsed() < 120000) {
+                    QEventLoop cleanWait;
+                    QTimer::singleShot(150, &cleanWait, &QEventLoop::quit);
+                    cleanWait.exec();
+                }
+                QApplication::processEvents();
+                window.grab().save(QDir(dir).filePath(QStringLiteral("clean.png")));
+            } else {
+                window.startCleanScan();
+                QElapsedTimer cleanClock;
+                cleanClock.start();
+                while (!window.cleanBusy() && cleanClock.elapsed() < 3000) {
+                    QEventLoop startWait;
+                    QTimer::singleShot(100, &startWait, &QEventLoop::quit);
+                    startWait.exec();
+                }
+                while (window.cleanBusy() && cleanClock.elapsed() < 120000) {
+                    QEventLoop cleanWait;
+                    QTimer::singleShot(150, &cleanWait, &QEventLoop::quit);
+                    cleanWait.exec();
+                }
+                QApplication::processEvents();
+                window.grab().save(QDir(dir).filePath(QStringLiteral("clean.png")));
+            }
             window.showPage(QStringLiteral("cursor"));
             QApplication::processEvents();
             window.grab().save(QDir(dir).filePath(QStringLiteral("cursor.png")));
             window.showPage(QStringLiteral("clipboard"));
             QApplication::processEvents();
+            {
+                QEventLoop settle;
+                QTimer::singleShot(260, &settle, &QEventLoop::quit);
+                settle.exec();
+            }
             window.grab().save(QDir(dir).filePath(QStringLiteral("clipboard.png")));
             window.showPage(QStringLiteral("settings"));
             QApplication::processEvents();
             window.grab().save(QDir(dir).filePath(QStringLiteral("settings.png")));
             window.captureSettingsClipboard(QDir(dir).filePath(QStringLiteral("settings-clipboard.png")));
             window.captureClipboardPopup(QDir(dir).filePath(QStringLiteral("clipboard-popup.png")));
+            window.showPage(QStringLiteral("projector"));
+            QApplication::processEvents();
+            {
+                QEventLoop settle;
+                QTimer::singleShot(1400, &settle, &QEventLoop::quit);
+                settle.exec();
+            }
+            window.grab().save(QDir(dir).filePath(QStringLiteral("projector.png")));
+            window.showPage(QStringLiteral("converter"));
+            QApplication::processEvents();
+            {
+                QEventLoop settle;
+                QTimer::singleShot(350, &settle, &QEventLoop::quit);
+                settle.exec();
+            }
+            window.grab().save(QDir(dir).filePath(QStringLiteral("converter.png")));
             // 备忘：截图模式只跑一次；某些托盘/窗口组合下 quit() 会卡住，这里直接收尾。
             config.save();
             std::exit(0);

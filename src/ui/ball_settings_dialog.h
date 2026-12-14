@@ -44,6 +44,9 @@ private:
     QComboBox* m_startMode = nullptr;
     QComboBox* m_strength = nullptr;
     QSpinBox* m_minInterval = nullptr;
+    QCheckBox* m_autoBoost = nullptr;
+    QSpinBox* m_autoThreshold = nullptr;
+    QSpinBox* m_autoCooldown = nullptr;
     QLabel* m_serviceState = nullptr;
     QLabel* m_serviceDetail = nullptr;
     QPushButton* m_install = nullptr;

@@ -31,6 +31,8 @@ signals:
     void statsUpdated(double fps, double rateMBps, double totalMB);
     void videoSizeChanged(const QSize& size);
     void errorOccurred(const QString& message);
+    // 停止后 scrcpy 才写完文件；只有确实存在且大于 0 字节才发。
+    void recordingSaved(const QString& path, qint64 bytes);
 
 private:
     void setState(SessionState state, const QString& message);
@@ -44,6 +46,7 @@ private:
     void watchWindow();
     void sampleTraffic();
     void closeJob();
+    void finishRecording();
 
     QProcess* m_process = nullptr;
     QTimer* m_connectTimer = nullptr;
@@ -55,6 +58,8 @@ private:
     Params m_params;
     QString m_serial;
     QString m_windowTitle;
+    QString m_recordPath;
+    bool m_recordingReported = true;
     quintptr m_windowHandle = 0;
     bool m_windowGone = false;
     QByteArray m_stderrBuffer;

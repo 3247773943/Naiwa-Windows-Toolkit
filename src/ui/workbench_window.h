@@ -16,6 +16,12 @@ class QLabel;
 class QVBoxLayout;
 class QButtonGroup;
 class QCloseEvent;
+class QDragEnterEvent;
+class QDragLeaveEvent;
+class QDragMoveEvent;
+class QDropEvent;
+class QEvent;
+class QResizeEvent;
 class QPushButton;
 class QStackedWidget;
 class QSystemTrayIcon;
@@ -34,6 +40,7 @@ class CampusPage;
 class CampusWatch;
 class ConverterPage;
 class FloatingBall;
+class MemoryMonitor;
 class OverviewPage;
 class ProjectorPage;
 class SettingsPage;
@@ -60,6 +67,7 @@ public:
     bool captureBallImage(const QString& path);
     void openBallSettings();
     bool cleanBusy() const;
+    void startCleanScan();
     bool captureBallSettings(const QString& path);
     void captureSettingsClipboard(const QString& path);
     bool captureClipboardPopup(const QString& path);
@@ -71,20 +79,34 @@ signals:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dragMoveEvent(QDragMoveEvent* event) override;
+    void dragLeaveEvent(QDragLeaveEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void buildUi();
     void displayPage(QString id);
+    void fadeInPage(QWidget* page);
+    void showDropOverlay(bool visible);
     void updateBackBar();
     void ensureUi();
     void destroyUi();
     void buildTray();
     void wirePages();
     void applyOutcome(const BoostOutcome& outcome);
+    void handleMemorySample(int percent, quint64 usedMB, quint64 totalMB);
+    void refreshOverviewStats();
     void applyBackground();
     void applyTheme();
     void applySidebar();
     void rebuildPinnedNav();
+    void animatePinnedIn(QPushButton* button);
+    void animatePinnedOut(QPushButton* button);
+    void updatePinDropLine();
+    void updatePinnedEmptyHint();
     void handleModuleDrop(const QString& id, const QPoint& globalPos, bool fromPinned);
     int pinnedDropIndex(const QString& draggedId, const QPoint& globalPos) const;
     void toggleSidebar();
@@ -92,6 +114,7 @@ private:
     void showClipboardPopup();
     ClipPopup* ensureClipPopup();
     void applyClipboardSettings();
+    void restoreBackup(const QString& path);
     QPushButton* makeNavButton(const QString& id, const QString& text);
 
     Config* m_config = nullptr;
@@ -108,6 +131,11 @@ private:
     QWidget* m_pinnedHost = nullptr;
     QVBoxLayout* m_pinnedLayout = nullptr;
     QLabel* m_pinnedHint = nullptr;
+    QFrame* m_pinDropLine = nullptr;
+    QFrame* m_dropOverlay = nullptr;
+    QLabel* m_dropOverlayLabel = nullptr;
+    QString m_pinDragId;
+    bool m_pinNavReady = false;
     QPushButton* m_collapseButton = nullptr;
     QLabel* m_sidebarFooter = nullptr;
     QHash<QString, QPushButton*> m_pinnedButtons;
@@ -122,6 +150,10 @@ private:
     CursorPage* m_cursorPage = nullptr;
     CampusPage* m_campusPage = nullptr;
     CampusWatch* m_campusWatch = nullptr;
+    MemoryMonitor* m_memoryMonitor = nullptr;
+    qint64 m_lastBoostAt = 0;
+    bool m_autoBoostPending = false;
+    int m_autoBoostPercent = 0;
     ProjectorPage* m_projectorPage = nullptr;
     ConverterPage* m_converterPage = nullptr;
     ClipStore* m_clipStore = nullptr;

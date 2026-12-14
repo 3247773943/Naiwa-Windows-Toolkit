@@ -55,6 +55,8 @@ struct Params {
     bool mediaKeys = true;
     int wirelessPort = 5555;
     QString windowMode = QStringLiteral("embedded");
+    // 备忘：空表示这次不录；由界面在开始投屏前生成带时间戳的绝对路径。
+    QString recordPath;
 };
 
 QString friendlyError(int exitCode, const QString& raw);

@@ -16,6 +16,7 @@ class QPlainTextEdit;
 class QPushButton;
 class QTableWidget;
 class QTimer;
+class QVBoxLayout;
 
 class ClipWindow : public QWidget {
     Q_OBJECT
@@ -52,6 +53,7 @@ private:
     void previewImage(const ClipItem& item);
     void showText(const ClipItem& item);
 
+    QVBoxLayout* m_contentLayout = nullptr;
     ClipStore* m_store = nullptr;
     ClipListener* m_listener = nullptr;
     QLineEdit* m_search = nullptr;

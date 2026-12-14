@@ -468,6 +468,7 @@ void CampusPage::connectNow() {
         QMessageBox::information(this, QStringLiteral("无法连接"), QStringLiteral("请先填写账号和密码。"));
         return;
     }
+    Toast::notify(this, QStringLiteral("正在连接校园网…"), Toast::Info, 2200);
     setBusy(true);
     m_noteLabel->setText(QStringLiteral("正在连接：连接 WiFi → 检测网络 → 登录…"));
     m_statusLabel->setText(QStringLiteral("正在连接校园网…"));

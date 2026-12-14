@@ -3,6 +3,7 @@
 #include "ui/page_header.h"
 
 #include "core/config.h"
+#include "core/paths.h"
 #include "core/projector_paths.h"
 #include "core/theme.h"
 #include "services/projector/adb_client.h"
@@ -12,6 +13,7 @@
 #include "ui/brand.h"
 #include "ui/empty_state.h"
 #include "ui/projector_guide.h"
+#include "ui/toast.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -21,6 +23,7 @@
 #include <QDesktopServices>
 #include <QEvent>
 #include <QEventLoop>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
 #include <QFutureWatcher>
@@ -42,6 +45,7 @@
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QStringList>
 #include <QThread>
 #include <QTimer>
@@ -335,6 +339,12 @@ ProjectorPage::ProjectorPage(Config* config, QWidget* parent)
                     stopMediaKeys();
                     if (m_osd) m_osd->hide();
                     if (m_overlay) m_overlay->hide();
+                    // 投屏结束后重新变成“只认 USB”，下次用无线还得先从 USB 切一次。
+                    if (!m_allowedWirelessSerial.isEmpty()) {
+                        m_allowWireless = false;
+                        m_allowedWirelessSerial.clear();
+                        QTimer::singleShot(0, this, [this] { refreshDevices(true); });
+                    }
                     break;
                 case projector::SessionState::Connecting:
                     m_stageHint->setText(QStringLiteral("正在连接手机…\n\n第一次启动会稍慢，请稍等。"));
@@ -349,6 +359,11 @@ ProjectorPage::ProjectorPage(Config* config, QWidget* parent)
                     stopMediaKeys();
                     if (m_osd) m_osd->hide();
                     if (m_overlay) m_overlay->hide();
+                    if (!m_allowedWirelessSerial.isEmpty()) {
+                        m_allowWireless = false;
+                        m_allowedWirelessSerial.clear();
+                        QTimer::singleShot(0, this, [this] { refreshDevices(true); });
+                    }
                     break;
                 }
                 setStatus(message.isEmpty() ? projector::sessionStateLabel(state) : message);
@@ -381,6 +396,15 @@ ProjectorPage::ProjectorPage(Config* config, QWidget* parent)
             });
     connect(m_session, &projector::ProjectorSession::errorOccurred, this,
             [this](const QString& message) { showError(message); });
+    connect(m_session, &projector::ProjectorSession::recordingSaved, this,
+            [this](const QString& path, qint64 bytes) {
+                m_lastRecordingPath = path;
+                const QString sizeText = bytes >= 1024 * 1024
+                    ? QStringLiteral("%1 MB").arg(bytes / 1024.0 / 1024.0, 0, 'f', 1)
+                    : QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 0);
+                Toast::notify(this, QStringLiteral("录像已保存（%1）").arg(sizeText), Toast::Success, 3600);
+                setStatus(QStringLiteral("录像已保存：%1").arg(QDir::toNativeSeparators(path)));
+            });
 
     connect(m_guide, &ProjectorGuide::accepted, this, [this] {
         if (m_config != nullptr) {
@@ -494,6 +518,18 @@ QWidget* ProjectorPage::buildDevicePanel() {
     m_deviceHint->setWordWrap(true);
     layout->addWidget(m_deviceHint);
 
+    m_deviceFound = new QLabel(panel);
+    m_deviceFound->setAlignment(Qt::AlignCenter);
+    QPixmap foundPixmap(QStringLiteral(":/empty/empty-projector-found@2x.png"));
+    if (!foundPixmap.isNull()) {
+        foundPixmap = foundPixmap.scaled(QSize(300, 218), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        foundPixmap.setDevicePixelRatio(2.0);
+        m_deviceFound->setPixmap(foundPixmap);
+    }
+    m_deviceFound->setFixedHeight(116);
+    m_deviceFound->hide();
+    layout->addWidget(m_deviceFound);
+
     m_deviceList = new QListWidget(panel);
     m_deviceList->setObjectName(QStringLiteral("DeviceList"));
     m_deviceList->setMinimumHeight(210);
@@ -512,8 +548,8 @@ QWidget* ProjectorPage::buildDevicePanel() {
     layout->addWidget(m_deviceList);
 
     m_deviceEmpty = new EmptyState(QStringLiteral("empty-projector"),
-                                   QStringLiteral("还没有连接到手机"),
-                                   QStringLiteral("插上数据线、在手机上打开 USB 调试，或者切到「无线连接」试试。"),
+                                   QStringLiteral("先用数据线连手机"),
+                                   QStringLiteral("插上数据线、在手机上点「允许 USB 调试」。想无线用，也要先这样连一次，再切无线。"),
                                    QString(), panel);
     m_deviceEmpty->setCompact(true);
     m_deviceEmpty->hide();
@@ -791,6 +827,33 @@ QWidget* ProjectorPage::buildParamsPanel() {
     grid->addWidget(m_turnOffBox, row, 0, 1, 2);
     ++row;
 
+    m_recordBox = new QCheckBox(QStringLiteral("投屏时录屏"), panel);
+    grid->addWidget(m_recordBox, row, 0, 1, 2);
+    ++row;
+    auto* recordRow = new QHBoxLayout;
+    recordRow->setSpacing(8);
+    m_recordDirEdit = new QLineEdit(panel);
+    m_recordDirEdit->setReadOnly(true);
+    m_recordDirEdit->setPlaceholderText(QStringLiteral("录像保存目录"));
+    recordRow->addWidget(m_recordDirEdit, 1);
+    m_recordChooseButton = new QPushButton(QStringLiteral("选择目录"), panel);
+    m_recordChooseButton->setObjectName(QStringLiteral("Ghost"));
+    m_recordChooseButton->setMinimumHeight(theme::BTN_MIN_HEIGHT);
+    m_recordChooseButton->setCursor(Qt::PointingHandCursor);
+    recordRow->addWidget(m_recordChooseButton);
+    m_recordOpenButton = new QPushButton(QStringLiteral("打开录像文件夹"), panel);
+    m_recordOpenButton->setObjectName(QStringLiteral("Ghost"));
+    m_recordOpenButton->setMinimumHeight(theme::BTN_MIN_HEIGHT);
+    m_recordOpenButton->setCursor(Qt::PointingHandCursor);
+    recordRow->addWidget(m_recordOpenButton);
+    grid->addLayout(recordRow, row, 0, 1, 2);
+    ++row;
+    m_recordHint = new QLabel(QStringLiteral("录像不会自动删除；开始投屏后目录就不能再改。默认放在软件目录的「录像 / 投屏录像」。"), panel);
+    m_recordHint->setObjectName(QStringLiteral("SectionHint"));
+    m_recordHint->setWordWrap(true);
+    grid->addWidget(m_recordHint, row, 0, 1, 2);
+    ++row;
+
     auto* osdLabel = new QLabel(QStringLiteral("画面状态浮层"), panel);
     osdLabel->setObjectName(QStringLiteral("Muted"));
     grid->addWidget(osdLabel, row, 0, 1, 2);
@@ -827,8 +890,47 @@ QWidget* ProjectorPage::buildParamsPanel() {
         const auto mode = projector::audioModeFromKey(m_audioCombo->currentData().toString());
         m_audioHint->setText(projector::audioModeHint(mode));
     });
-    connect(m_osdFpsBox, &QCheckBox::toggled, this, [this](bool) { updateOsd(); });
-    connect(m_osdTrafficBox, &QCheckBox::toggled, this, [this](bool) { updateOsd(); });
+    connect(m_recordBox, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_recordDirEdit != nullptr) m_recordDirEdit->setEnabled(on);
+        if (m_recordChooseButton != nullptr) m_recordChooseButton->setEnabled(on);
+        if (m_recordHint != nullptr) m_recordHint->setVisible(on);
+        saveParams();
+        if (isVisible()) {
+            Toast::notify(this, on ? QStringLiteral("开始投屏时会录屏，停止后自动保存。")
+                                   : QStringLiteral("已关闭投屏录屏。"), Toast::Info, 2400);
+        }
+    });
+    connect(m_recordChooseButton, &QPushButton::clicked, this, [this] {
+        const QString dir = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("选择录像保存目录"), m_recordDir,
+            QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+        if (dir.isEmpty()) return;
+        m_recordDir = QDir::toNativeSeparators(dir);
+        if (m_recordDirEdit != nullptr) m_recordDirEdit->setText(m_recordDir);
+        saveParams();
+        Toast::notify(this, QStringLiteral("录像会存到：%1").arg(m_recordDir), Toast::Success, 2600);
+    });
+    connect(m_recordOpenButton, &QPushButton::clicked, this, [this] {
+        const QString dir = m_recordDir.isEmpty() ? m_lastRecordingPath : m_recordDir;
+        if (dir.isEmpty()) return;
+        const QString target = QFileInfo(dir).isDir() ? dir : QFileInfo(dir).absolutePath();
+        QDir().mkpath(target);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+    });
+    connect(m_osdFpsBox, &QCheckBox::toggled, this, [this](bool on) {
+        updateOsd();
+        if (isVisible()) {
+            Toast::notify(this, on ? QStringLiteral("帧率浮层已开启。") : QStringLiteral("帧率浮层已关闭。"),
+                         Toast::Info, 2000);
+        }
+    });
+    connect(m_osdTrafficBox, &QCheckBox::toggled, this, [this](bool on) {
+        updateOsd();
+        if (isVisible()) {
+            Toast::notify(this, on ? QStringLiteral("网速浮层已开启。") : QStringLiteral("网速浮层已关闭。"),
+                         Toast::Info, 2000);
+        }
+    });
     connect(m_mediaKeysBox, &QCheckBox::toggled, this, [this](bool on) {
         if (m_session != nullptr && m_session->state() == projector::SessionState::Connected) {
             if (on) {
@@ -837,19 +939,31 @@ QWidget* ProjectorPage::buildParamsPanel() {
                 stopMediaKeys();
             }
         }
+        if (isVisible()) {
+            Toast::notify(this,
+                          on ? QStringLiteral("方向键控制手机已开启。")
+                             : QStringLiteral("方向键控制手机已关闭。"),
+                          Toast::Info, 2000);
+        }
     });
     connect(m_applyButton, &QPushButton::clicked, this, [this] {
         saveParams();
         const bool active = m_session != nullptr && m_session->running();
         if (!active) {
             setStatus(QStringLiteral("参数已保存，下次开始投屏时生效。"));
+            Toast::notify(this, QStringLiteral("参数已保存，下次开始投屏时生效。"), Toast::Success, 2200);
             return;
         }
         const auto answer = QMessageBox::question(
             this, QStringLiteral("重新连接"),
             QStringLiteral("参数已保存。其中帧率、码率、分辨率、声音和熄屏需要重启投屏才能生效，现在重连吗？"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-        if (answer == QMessageBox::Yes) restartSession();
+        if (answer == QMessageBox::Yes) {
+            Toast::notify(this, QStringLiteral("正在按新参数重连…"), Toast::Info, 2200);
+            restartSession();
+        } else {
+            Toast::notify(this, QStringLiteral("参数已保存，下次开始投屏时生效。"), Toast::Success, 2200);
+        }
     });
     return panel;
 }
@@ -917,7 +1031,24 @@ void ProjectorPage::loadParams() {
         params.mediaKeys = m_config->getBool(QStringLiteral("projector.media_keys"), true);
         params.wirelessPort = m_config->getInt(QStringLiteral("projector.wireless_port"), 5555);
         m_windowMode = m_config->getString(QStringLiteral("projector.window_mode"), QStringLiteral("embedded"));
+        m_recordBox->setChecked(m_config->getBool(QStringLiteral("projector.record"), false));
     }
+    // 旧版本把录像目录默认放在“视频/NaiwaWorkbench”，升级后搬到安装目录下的“录像/投屏录像”。
+    const QString legacyMovies = QDir(QStandardPaths::writableLocation(QStandardPaths::MoviesLocation))
+                                     .filePath(QStringLiteral("NaiwaWorkbench"));
+    const QString savedRecord = m_config != nullptr
+        ? m_config->getString(QStringLiteral("projector.record_dir")) : QString();
+    const bool legacyRecord = savedRecord.isEmpty()
+        || QDir(savedRecord).absolutePath().compare(QDir(legacyMovies).absolutePath(), Qt::CaseInsensitive) == 0;
+    m_recordDir = legacyRecord
+        ? QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("录像/投屏录像"))
+        : savedRecord;
+    ensureRecordDir();
+    m_recordDir = QDir::toNativeSeparators(m_recordDir);
+    m_recordDirEdit->setText(m_recordDir);
+    m_recordDirEdit->setEnabled(m_recordBox->isChecked());
+    m_recordChooseButton->setEnabled(m_recordBox->isChecked());
+    m_recordHint->setVisible(m_recordBox->isChecked());
     if (m_windowMode != QStringLiteral("embedded") && m_windowMode != QStringLiteral("independent")) {
         m_windowMode = QStringLiteral("embedded");
     }
@@ -940,6 +1071,22 @@ void ProjectorPage::loadParams() {
     m_modeButton->setText(QStringLiteral("独立窗口"));
 }
 
+QString ProjectorPage::ensureRecordDir() {
+    QString dir = m_recordDir;
+    if (dir.isEmpty()) {
+        dir = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("录像/投屏录像"));
+    }
+    if (QDir().mkpath(dir)) return dir;
+
+    const QString fallback = QDir(paths::dataDir()).filePath(QStringLiteral("录像/投屏录像"));
+    if (QDir().mkpath(fallback)) {
+        m_recordDir = QDir::toNativeSeparators(fallback);
+        if (m_recordDirEdit != nullptr) m_recordDirEdit->setText(m_recordDir);
+        return m_recordDir;
+    }
+    return QString();
+}
+
 void ProjectorPage::saveParams() {
     m_windowMode = m_embedded ? QStringLiteral("embedded") : m_windowMode;
     const projector::Params params = paramsFromUi();
@@ -952,6 +1099,15 @@ void ProjectorPage::saveParams() {
         m_config->set(QStringLiteral("projector.osd_fps"), params.osdFps);
         m_config->set(QStringLiteral("projector.osd_traffic"), params.osdTraffic);
         m_config->set(QStringLiteral("projector.media_keys"), params.mediaKeys);
+        m_config->set(QStringLiteral("projector.record"), m_recordBox->isChecked());
+        const QString defaultRecordDir = QDir(QCoreApplication::applicationDirPath())
+                                             .filePath(QStringLiteral("录像/投屏录像"));
+        const bool usingDefaultDir =
+            m_recordDir.isEmpty()
+            || QDir(m_recordDir).absolutePath()
+                   .compare(QDir(defaultRecordDir).absolutePath(), Qt::CaseInsensitive) == 0;
+        m_config->set(QStringLiteral("projector.record_dir"),
+                      usingDefaultDir ? QString() : m_recordDir);
         m_config->set(QStringLiteral("projector.window_mode"), m_windowMode);
         m_config->save();
     }
@@ -1017,13 +1173,18 @@ void ProjectorPage::refreshDevices(bool force) {
             m_refreshButton->setEnabled(true);
             m_refreshButton->setText(QStringLiteral("刷新"));
         }
-        m_devices = snapshot.devices;
+        m_devices.clear();
+        for (const auto& device : snapshot.devices) {
+            // 工作台不主动找无线设备：只有本次从 USB 切过去的那台放行。
+            if (device.wireless() && (!m_allowWireless || device.serial != m_allowedWirelessSerial)) continue;
+            m_devices.append(device);
+        }
         populateDevices();
         if (!snapshot.error.isEmpty()) {
             m_deviceHint->setText(snapshot.error);
         } else if (m_devices.isEmpty()) {
             m_deviceHint->setText(
-                QStringLiteral("没有发现设备。检查数据线、USB 调试开关，以及手机上的「允许 USB 调试」弹窗。"));
+                QStringLiteral("没有发现 USB 设备。插上数据线，解锁手机并点「允许 USB 调试」后再刷新。"));
         } else {
             const int online = std::count_if(m_devices.begin(), m_devices.end(),
                                              [](const projector::Device& d) { return d.online(); });
@@ -1062,6 +1223,7 @@ void ProjectorPage::populateDevices() {
         m_deviceEmpty->setVisible(m_devices.isEmpty());
         m_deviceList->setVisible(!m_devices.isEmpty());
     }
+    if (m_deviceFound != nullptr) m_deviceFound->setVisible(!m_devices.isEmpty());
 
     int targetRow = -1;
     for (int i = 0; i < m_devices.size(); ++i) {
@@ -1098,12 +1260,14 @@ void ProjectorPage::updateDeviceButtons() {
     if (m_stopButton != nullptr) m_stopButton->setEnabled(running);
     if (m_renameButton != nullptr) m_renameButton->setEnabled(device != nullptr);
     if (m_refreshButton != nullptr) m_refreshButton->setEnabled(!m_refreshing);
-    if (m_wirelessButton != nullptr) m_wirelessButton->setEnabled(online && !m_wirelessBusy);
+    const bool usbReady = device != nullptr && device->online() && !device->wireless();
+    if (m_wirelessButton != nullptr) m_wirelessButton->setEnabled(usbReady && !m_wirelessBusy);
     if (m_historyButton != nullptr) {
-        m_historyButton->setEnabled(!m_wirelessBusy && !m_historyCombo->currentData().toJsonObject().isEmpty());
+        m_historyButton->setEnabled(usbReady && !m_wirelessBusy &&
+                                    !m_historyCombo->currentData().toJsonObject().isEmpty());
     }
-    if (m_wirelessIp != nullptr) m_wirelessIp->setEnabled(device != nullptr);
-    if (m_wirelessPort != nullptr) m_wirelessPort->setEnabled(device != nullptr);
+    if (m_wirelessIp != nullptr) m_wirelessIp->setEnabled(usbReady);
+    if (m_wirelessPort != nullptr) m_wirelessPort->setEnabled(usbReady);
     if (m_modeButton != nullptr) {
         const bool hasWindow = m_windowHandle != 0 && projector::WindowHost::valid(m_windowHandle);
         m_modeButton->setEnabled(hasWindow && !m_fullscreenActive);
@@ -1114,6 +1278,10 @@ void ProjectorPage::updateDeviceButtons() {
     if (m_fullscreenButton != nullptr) {
         m_fullscreenButton->setEnabled(running && m_windowHandle != 0 && !m_fullscreenActive);
     }
+    if (m_recordBox != nullptr) m_recordBox->setEnabled(!running);
+    if (m_recordDirEdit != nullptr) m_recordDirEdit->setEnabled(!running && m_recordBox->isChecked());
+    if (m_recordChooseButton != nullptr) m_recordChooseButton->setEnabled(!running && m_recordBox->isChecked());
+    if (m_recordOpenButton != nullptr) m_recordOpenButton->setEnabled(!m_recordDir.isEmpty());
 }
 
 void ProjectorPage::updateWirelessInputs() {
@@ -1241,8 +1409,19 @@ void ProjectorPage::beginSession() {
     if (m_osd != nullptr) m_osd->hide();
     if (m_overlay != nullptr) m_overlay->hide();
 
+    projector::Params params = paramsFromUi();
+    if (m_recordBox->isChecked()) {
+        const QString dir = ensureRecordDir();
+        if (dir.isEmpty()) {
+            showError(QStringLiteral("录像目录建不出来，请换一个目录再试。"));
+            return;
+        }
+        params.recordPath = QDir(dir).filePath(
+            QStringLiteral("投屏-%1.mp4").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
+    }
+    Toast::notify(this, QStringLiteral("正在启动投屏…"), Toast::Info, 2200);
     QString error;
-    if (!m_session->start(*device, paramsFromUi(), &error)) {
+    if (!m_session->start(*device, params, &error)) {
         showError(error.isEmpty() ? QStringLiteral("投屏启动失败。") : error);
     }
     updateDeviceButtons();
@@ -1356,7 +1535,11 @@ void ProjectorPage::stopMediaKeys() {
 void ProjectorPage::connectWireless() {
     const auto* device = selectedDevice();
     if (device == nullptr || !device->online()) {
-        showError(QStringLiteral("请先选一台已连接的手机（USB 授权一次后才能切无线）。"));
+        showError(QStringLiteral("请先用数据线连上手机，并在手机上允许 USB 调试。"));
+        return;
+    }
+    if (device->wireless()) {
+        showError(QStringLiteral("这台已经是无线连接。要重新配对，请先用数据线连一次。"));
         return;
     }
     const QString ip = m_wirelessIp->text().trimmed();
@@ -1391,9 +1574,12 @@ void ProjectorPage::connectWireless() {
                     return;
                 }
                 rememberDevice(recordDevice, outcome.port);
+                m_allowWireless = true;
+                m_allowedWirelessSerial = outcome.address;
                 m_wirelessIp->setText(outcome.address.section(QLatin1Char(':'), 0, -2));
                 setStatus(QStringLiteral("无线已连接：%1。可以拔掉数据线，再点「开始投屏」。")
                               .arg(outcome.address));
+                Toast::notify(this, QStringLiteral("无线连接好了，现在可以拔线。"), Toast::Success, 3000);
                 refreshDevices(true);
             });
     watcher->setFuture(QtConcurrent::run([serial, address, port, alreadyWireless] {
@@ -1425,6 +1611,11 @@ void ProjectorPage::connectHistory() {
         showError(QStringLiteral("先在下拉里选一台历史设备。"));
         return;
     }
+    const auto* device = selectedDevice();
+    if (device == nullptr || !device->online() || device->wireless()) {
+        showError(QStringLiteral("历史无线连接也要先用数据线连上手机，再点「连接历史」。"));
+        return;
+    }
     const QString ip = record.value(QStringLiteral("ip")).toString();
     const int port = record.value(QStringLiteral("port")).toInt(5555);
     if (ip.isEmpty()) {
@@ -1433,32 +1624,7 @@ void ProjectorPage::connectHistory() {
     }
     m_wirelessIp->setText(ip);
     m_wirelessPort->setValue(port);
-    const QString address = QStringLiteral("%1:%2").arg(ip).arg(port);
-    m_wirelessBusy = true;
-    m_wirelessButton->setText(QStringLiteral("连接中…"));
-    updateDeviceButtons();
-
-    auto* watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher] {
-        const QString error = watcher->result();
-        watcher->deleteLater();
-        m_wirelessBusy = false;
-        m_wirelessButton->setText(QStringLiteral("切换 / 连接无线"));
-        updateDeviceButtons();
-        if (error.isEmpty()) {
-            setStatus(QStringLiteral("已连接历史设备。"));
-            refreshDevices(true);
-        } else {
-            showError(error);
-        }
-    });
-    watcher->setFuture(QtConcurrent::run([address] {
-        QString error;
-        if (!projector::AdbClient::connect(address, &error)) {
-            return error.isEmpty() ? QStringLiteral("连接历史设备失败。") : error;
-        }
-        return QString();
-    }));
+    connectWireless();
 }
 
 void ProjectorPage::renameDevice() {

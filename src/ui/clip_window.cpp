@@ -85,22 +85,48 @@ void ClipWindow::adoptSettingsPanel(QWidget* panel)
     if (panel == nullptr) {
         return;
     }
-    auto* root = qobject_cast<QVBoxLayout*>(layout());
+    auto* root = m_contentLayout;
+    if (root == nullptr) {
+        root = qobject_cast<QVBoxLayout*>(layout());
+    }
     if (root == nullptr) {
         panel->setParent(this);
         return;
     }
-    panel->setParent(this);
+    panel->setParent(root->parentWidget());
     // 提醒（界面）：设置面板跟着功能页走，插在说明和工具栏之间，标题下方第一眼就能看到。
     root->insertWidget(2, panel);
 }
 
 void ClipWindow::buildUi()
 {
-    auto* root = new QVBoxLayout(this);
+    // 提醒（界面）：整页放在外层滚动区里，内容摘要表格可以给足高度；表格自己的竖向滚动保留。
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName(QStringLiteral("ClipScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setStyleSheet(theme::style(QStringLiteral(
+        "QScrollArea#ClipScroll { background: transparent; border: none; }"
+        "QScrollArea#ClipScroll > QWidget { background: transparent; }"
+        "QWidget#ClipContent { background: transparent; }"
+        "QScrollBar:vertical { width: 14px; margin: 2px; }")));
+    scroll->viewport()->setAutoFillBackground(false);
+
+    auto* content = new QWidget(scroll);
+    content->setObjectName(QStringLiteral("ClipContent"));
+    auto* root = new QVBoxLayout(content);
     root->setContentsMargins(theme::PAGE_MARGIN, theme::PAGE_MARGIN_TOP,
                              theme::PAGE_MARGIN, theme::PAGE_MARGIN_BOTTOM);
     root->setSpacing(theme::SECTION_GAP);
+    m_contentLayout = root;
+    scroll->setWidget(content);
+    outer->addWidget(scroll);
 
     root->addWidget(new PageHeader(
         L("剪贴板历史"),
@@ -160,7 +186,15 @@ void ClipWindow::buildUi()
     m_table->setShowGrid(false);
     m_table->setWordWrap(false);
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_table->verticalHeader()->setDefaultSectionSize(34);
+    m_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_table->horizontalHeader()->setMinimumHeight(38);
+    m_table->verticalHeader()->setDefaultSectionSize(44);
+    m_table->setMinimumHeight(560);
+    m_table->setStyleSheet(theme::style(QStringLiteral(
+        "QTableWidget::item { padding: 6px 8px; }"
+        "QScrollBar:vertical { width: 14px; margin: 2px; }")));
     root->addWidget(m_table, 1);
 
     m_empty = new EmptyState(QStringLiteral("empty-search"),

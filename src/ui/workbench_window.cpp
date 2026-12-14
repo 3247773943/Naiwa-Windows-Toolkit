@@ -1,15 +1,19 @@
 // 备忘：工作台壳只做导航、托盘和页面路由；业务尽量下沉到模块页，避免主窗口越来越胖。
 #include "ui/workbench_window.h"
 
+#include "core/backup.h"
 #include "core/campus_watch.h"
 #include "core/clip_hotkey.h"
 #include "core/clip_import.h"
 #include "core/clip_store.h"
 #include "core/config.h"
+#include "core/memory_monitor.h"
 #include "core/version.h"
 #include "core/log.h"
 #include "core/meminfo.h"
 #include "core/theme.h"
+#include "core/storage_scan.h"
+#include "core/window_effects.h"
 #include "services/campus.h"
 #include "services/clip_listener.h"
 #include "services/clip_ocr.h"
@@ -32,12 +36,23 @@
 #include "ui/settings_page.h"
 #include "ui/update_dialog.h"
 #include "ui/simple_pages.h"
+#include "ui/toast.h"
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCursor>
+#include <QDateTime>
 #include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QMimeData>
 #include <QEventLoop>
@@ -45,15 +60,23 @@
 #include <QKeySequence>
 #include <QShortcut>
 #include <QtConcurrent/QtConcurrentRun>
+#include <QFileInfo>
 #include <QFrame>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
+#include <QParallelAnimationGroup>
+#include <QPropertyAnimation>
+#include <QSet>
+#include <QProcess>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
 #include <QTime>
+#include <QUrl>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -136,6 +159,7 @@ WorkbenchWindow::WorkbenchWindow(Config* config, QWidget* parent)
     , m_config(config) {
     setWindowTitle(QStringLiteral("奶娃工作台"));
     setWindowIcon(makeBrandIcon(64));
+    setAcceptDrops(true);
     resize(m_config->getInt(QStringLiteral("window.width"), 1280),
            m_config->getInt(QStringLiteral("window.height"), 820));
     setMinimumSize(1080, 700);
@@ -172,6 +196,12 @@ WorkbenchWindow::WorkbenchWindow(Config* config, QWidget* parent)
     wirePages();
     applyClipboardSettings();
     m_clipOcr->start();
+    m_memoryMonitor = new MemoryMonitor(this);
+    connect(m_memoryMonitor, &MemoryMonitor::sampled, this,
+            [this](int percent, quint64 usedMB, quint64 totalMB) {
+                handleMemorySample(percent, usedMB, totalMB);
+            });
+    m_memoryMonitor->start(5000);
     if (m_settingsPage != nullptr) {
         connect(m_settingsPage, &SettingsPage::clipboardSettingsChanged,
                 m_clipOcr, &ClipOcr::reloadConfig);
@@ -254,9 +284,18 @@ WorkbenchWindow::WorkbenchWindow(Config* config, QWidget* parent)
             if (m_campusWatch != nullptr) m_campusWatch->start();
         });
     }
+
+    QTimer::singleShot(0, this, [this] {
+        const bool mica = m_config->getBool(QStringLiteral("workbench.mica"), false)
+            && m_config->getString(QStringLiteral("workbench.background")).isEmpty();
+        window_effects::apply(this, mica, theme::isDark());
+    });
 }
 
 WorkbenchWindow::~WorkbenchWindow() {
+    if (m_memoryMonitor != nullptr) {
+        m_memoryMonitor->stop();
+    }
     if (m_campusWatch != nullptr) {
         m_campusWatch->stop();
         m_campusWatch = nullptr;
@@ -353,10 +392,16 @@ void WorkbenchWindow::buildUi() {
     m_sideLayout->addWidget(m_pinnedLabel);
 
     m_pinnedHost = new QWidget(m_sidebar);
+    m_pinnedHost->setAcceptDrops(true);
+    m_pinnedHost->installEventFilter(this);
     m_pinnedLayout = new QVBoxLayout(m_pinnedHost);
     m_pinnedLayout->setContentsMargins(0, 0, 0, 0);
     m_pinnedLayout->setSpacing(4);
     m_sideLayout->addWidget(m_pinnedHost);
+    m_pinDropLine = new QFrame(m_pinnedHost);
+    m_pinDropLine->setObjectName(QStringLiteral("PinDropLine"));
+    m_pinDropLine->setFixedHeight(2);
+    m_pinDropLine->hide();
     m_sideLayout->addStretch();
     m_sideLayout->addWidget(makeNavButton(QStringLiteral("settings"), QStringLiteral("设置与关于")));
 
@@ -393,6 +438,19 @@ void WorkbenchWindow::buildUi() {
     auto* backShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     connect(backShortcut, &QShortcut::activated, this, &WorkbenchWindow::goBack);
     m_backBar->setVisible(false);
+
+    m_dropOverlay = new QFrame(root);
+    m_dropOverlay->setObjectName(QStringLiteral("WorkbenchDropOverlay"));
+    m_dropOverlay->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto* overlayLayout = new QVBoxLayout(m_dropOverlay);
+    overlayLayout->setContentsMargins(24, 24, 24, 24);
+    overlayLayout->addStretch();
+    m_dropOverlayLabel = new QLabel(QStringLiteral("松手放到文件转换"), m_dropOverlay);
+    m_dropOverlayLabel->setAlignment(Qt::AlignCenter);
+    m_dropOverlayLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    overlayLayout->addWidget(m_dropOverlayLabel);
+    overlayLayout->addStretch();
+    m_dropOverlay->hide();
 
     m_overview = new OverviewPage(m_config, m_stack);
     m_pages.insert(QStringLiteral("overview"), m_overview);
@@ -439,8 +497,9 @@ void WorkbenchWindow::buildUi() {
     m_pages.insert(QStringLiteral("converter"), m_converterPage);
     m_stack->addWidget(m_converterPage);
 
-    m_settingsPage = new SettingsPage(m_config, m_stack);
+    m_settingsPage = new SettingsPage(m_config, m_clipStore, m_stack);
     m_pages.insert(QStringLiteral("settings"), m_settingsPage);
+    connect(m_settingsPage, &SettingsPage::restoreRequested, this, &WorkbenchWindow::restoreBackup);
     m_stack->addWidget(m_settingsPage);
 
     // 提醒（界面）：剪贴板的上限和快捷键只属于剪贴板，设置面板从设置页搬到剪贴板页。
@@ -458,7 +517,7 @@ void WorkbenchWindow::ensureUi() {
     buildUi();
     wirePages();
     applyClipboardSettings();
-    m_ballPage->setBallVisible(ballVisible());
+    setBallVisible(m_config->getBool(QStringLiteral("ball.enabled")), false);
     showDefaultPage();
     if (m_campusWatch != nullptr) m_campusWatch->start();
 }
@@ -490,6 +549,8 @@ void WorkbenchWindow::destroyUi() {
     m_currentPage.clear();
     m_history.clear();
     m_pinnedButtons.clear();
+    m_dropOverlay = nullptr;
+    m_dropOverlayLabel = nullptr;
     m_ballDialog = nullptr;
     m_overview = nullptr;
     m_ballPage = nullptr;
@@ -515,6 +576,13 @@ void WorkbenchWindow::wirePages() {
             [this](const QString& id, const QPoint& globalPos) {
                 handleModuleDrop(id, globalPos, false);
             });
+    connect(m_overview, &OverviewPage::diskRequested, this, [this] { showPage(QStringLiteral("clean")); });
+    connect(m_overview, &OverviewPage::clipboardRequested, this,
+            [this] { showPage(QStringLiteral("clipboard")); });
+    connect(m_overview, &OverviewPage::updateRequested, this, [this] {
+        showPage(QStringLiteral("settings"));
+        if (m_settingsPage != nullptr) m_settingsPage->checkUpdate();
+    });
 
     connect(m_ballPage, &BallPage::boostRequested, this, &WorkbenchWindow::runBoost);
     connect(m_ballPage, &BallPage::deepBoostRequested, this, &WorkbenchWindow::runDeepBoost);
@@ -550,20 +618,20 @@ void WorkbenchWindow::wirePages() {
     connect(m_settingsPage, &SettingsPage::clipboardSettingsChanged,
             this, &WorkbenchWindow::applyClipboardSettings);
     connect(m_settingsPage, &SettingsPage::updateFound, this,
-            [this](const QString& tag, const QString& url, const QString& notes) {
-                if (m_config->getString(QStringLiteral("update.skipped_version")) == tag) {
+            [this](const UpdateInfo& info) {
+                if (m_config->getString(QStringLiteral("update.skipped_version")) == info.tag) {
                     return;
                 }
                 // 启动时如果缩在托盘里，不硬把窗口拽出来，先让托盘气泡说一声。
                 if (!isVisible() || isMinimized()) {
                     if (m_tray != nullptr) {
                         m_tray->showMessage(QStringLiteral("奶娃工作台有新版本"),
-                                            QStringLiteral("%1 已经可以下载了，打开工作台就能看到。").arg(tag),
+                                            QStringLiteral("%1 已经可以下载了，打开工作台就能看到。").arg(info.tag),
                                             QSystemTrayIcon::Information, 8000);
                     }
                     return;
                 }
-                auto* dialog = new UpdateDialog(this, m_config, tag, url, notes);
+                auto* dialog = new UpdateDialog(this, m_config, info);
                 dialog->setAttribute(Qt::WA_DeleteOnClose);
                 dialog->show();
                 dialog->raise();
@@ -584,6 +652,18 @@ void WorkbenchWindow::wirePages() {
     });
 }
 
+void WorkbenchWindow::updatePinnedEmptyHint() {
+    if (m_pinnedHint == nullptr) return;
+    const theme::Palette p = theme::palette();
+    m_pinnedHint->setStyleSheet(theme::style(QStringLiteral(
+        "QLabel#PinnedEmptyHint { background: {accentSoft}; border: 1px dashed {accent}; border-radius: 12px; }")));
+    m_pinnedHint->setText(QStringLiteral(
+        "<div style=\"font-size:34px;font-weight:300;line-height:1;color:%1;\">＋</div>"
+        "<div style=\"font-size:17px;font-weight:700;margin-top:4px;color:%1;\">把卡片拖到这里</div>"
+        "<div style=\"font-size:11px;margin-top:8px;line-height:1.6;color:%2;\">右键总览卡片也能固定<br/>拖出侧栏取消固定</div>")
+                              .arg(p.accent.name(), p.muted.name()));
+}
+
 void WorkbenchWindow::applyTheme() {
     theme::setMode(m_config->getString(QStringLiteral("workbench.theme"), QStringLiteral("dark")));
     qApp->setStyleSheet(theme::styleSheet());
@@ -594,7 +674,21 @@ void WorkbenchWindow::applyTheme() {
     for (auto it = m_pinnedButtons.begin(); it != m_pinnedButtons.end(); ++it) {
         it.value()->setIcon(makeNavIcon(it.key(), palette.muted, palette.accent));
     }
+    if (m_pinDropLine != nullptr) {
+        m_pinDropLine->setStyleSheet(QStringLiteral("background:%1;border-radius:1px;")
+                                         .arg(palette.accent.name()));
+    }
+    updatePinnedEmptyHint();
+    if (m_dropOverlay != nullptr) {
+        m_dropOverlay->setStyleSheet(theme::style(QStringLiteral("QFrame#WorkbenchDropOverlay { background: {accentSoft}; border: 2px solid {accent}; border-radius: 12px; }")));
+    }
+    if (m_dropOverlayLabel != nullptr) {
+        m_dropOverlayLabel->setStyleSheet(QStringLiteral("font-size:20px;font-weight:600;color:%1;").arg(palette.text.name()));
+    }
     applyBackground();
+    const bool mica = m_config->getBool(QStringLiteral("workbench.mica"), false)
+        && m_config->getString(QStringLiteral("workbench.background")).isEmpty();
+    window_effects::apply(this, mica, theme::isDark());
     for (QWidget* widget : findChildren<QWidget*>()) {
         widget->update();
     }
@@ -614,6 +708,7 @@ void WorkbenchWindow::applySidebar() {
     m_pinnedLabel->setVisible(!m_sidebarCollapsed);
     if (m_pinnedHint != nullptr) {
         m_pinnedHint->setVisible(!m_sidebarCollapsed);
+        updatePinnedEmptyHint();
     }
     m_collapseButton->setText(m_sidebarCollapsed ? QStringLiteral("»") : QStringLiteral("«"));
     m_collapseButton->setToolTip(m_sidebarCollapsed ? QStringLiteral("展开侧栏") : QStringLiteral("收起侧栏"));
@@ -631,20 +726,146 @@ void WorkbenchWindow::applySidebar() {
     }
 }
 
+void WorkbenchWindow::updatePinDropLine() {
+    if (m_pinDropLine == nullptr || m_pinnedHost == nullptr || m_pinDragId.isEmpty()) {
+        return;
+    }
+    const int index = pinnedDropIndex(m_pinDragId, QCursor::pos());
+    int y = m_pinnedHost->height() - 4;
+    int seen = 0;
+    for (int i = 0; i < m_pinnedLayout->count(); ++i) {
+        QWidget* widget = m_pinnedLayout->itemAt(i)->widget();
+        if (widget == nullptr || widget == m_pinnedHint || widget == m_pinDropLine
+            || widget == m_pinnedButtons.value(m_pinDragId)) {
+            continue;
+        }
+        if (seen == index) {
+            y = widget->geometry().top() - 3;
+            break;
+        }
+        ++seen;
+    }
+    m_pinDropLine->setGeometry(4, qBound(0, y, qMax(0, m_pinnedHost->height() - 2)),
+                               qMax(0, m_pinnedHost->width() - 8), 2);
+    m_pinDropLine->show();
+    m_pinDropLine->raise();
+}
+
+bool WorkbenchWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_pinnedHost) {
+        const auto idFrom = [](const QMimeData* mime) {
+            if (mime == nullptr) {
+                return QString();
+            }
+            for (const QString& format : {QStringLiteral("application/x-naiwa-module"),
+                                          QStringLiteral("application/x-naiwa-pinned")}) {
+                if (mime->hasFormat(format)) {
+                    return QString::fromUtf8(mime->data(format));
+                }
+            }
+            return QString();
+        };
+        if (event->type() == QEvent::DragEnter) {
+            auto* drag = static_cast<QDragEnterEvent*>(event);
+            const QString id = idFrom(drag->mimeData());
+            if (!id.isEmpty()) {
+                m_pinDragId = id;
+                drag->acceptProposedAction();
+                updatePinDropLine();
+                return true;
+            }
+        } else if (event->type() == QEvent::DragMove) {
+            auto* drag = static_cast<QDragMoveEvent*>(event);
+            if (!m_pinDragId.isEmpty()) {
+                drag->acceptProposedAction();
+                updatePinDropLine();
+                return true;
+            }
+        } else if (event->type() == QEvent::DragLeave) {
+            if (m_pinDropLine != nullptr) {
+                m_pinDropLine->hide();
+            }
+            m_pinDragId.clear();
+            return true;
+        } else if (event->type() == QEvent::Drop) {
+            auto* drop = static_cast<QDropEvent*>(event);
+            if (m_pinDropLine != nullptr) {
+                m_pinDropLine->hide();
+            }
+            m_pinDragId.clear();
+            drop->acceptProposedAction();
+            return true;
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void WorkbenchWindow::animatePinnedIn(QPushButton* button) {
+    if (button == nullptr) {
+        return;
+    }
+    button->setMinimumHeight(0);
+    button->setMaximumHeight(0);
+    auto* effect = new QGraphicsOpacityEffect(button);
+    effect->setOpacity(0.0);
+    button->setGraphicsEffect(effect);
+
+    auto* group = new QParallelAnimationGroup(button);
+    auto* height = new QPropertyAnimation(button, "maximumHeight", group);
+    height->setDuration(180);
+    height->setStartValue(0);
+    height->setEndValue(42);
+    height->setEasingCurve(QEasingCurve::OutCubic);
+    auto* fade = new QPropertyAnimation(effect, "opacity", group);
+    fade->setDuration(160);
+    fade->setStartValue(0.0);
+    fade->setEndValue(1.0);
+    connect(group, &QParallelAnimationGroup::finished, this, [this, button] {
+        if (button == nullptr) {
+            return;
+        }
+        button->setMinimumHeight(42);
+        button->setMaximumHeight(QWIDGETSIZE_MAX);
+        button->setGraphicsEffect(nullptr);
+    });
+    group->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void WorkbenchWindow::animatePinnedOut(QPushButton* button) {
+    if (button == nullptr) {
+        QTimer::singleShot(0, this, &WorkbenchWindow::rebuildPinnedNav);
+        return;
+    }
+    button->setEnabled(false);
+    button->setMinimumHeight(0);
+    auto* effect = new QGraphicsOpacityEffect(button);
+    effect->setOpacity(1.0);
+    button->setGraphicsEffect(effect);
+
+    auto* group = new QParallelAnimationGroup(button);
+    const int startHeight = qMax(button->height(), 42);
+    auto* height = new QPropertyAnimation(button, "maximumHeight", group);
+    height->setDuration(160);
+    height->setStartValue(startHeight);
+    height->setEndValue(0);
+    height->setEasingCurve(QEasingCurve::InCubic);
+    auto* fade = new QPropertyAnimation(effect, "opacity", group);
+    fade->setDuration(140);
+    fade->setStartValue(1.0);
+    fade->setEndValue(0.0);
+    connect(group, &QParallelAnimationGroup::finished, this, [this, button] {
+        button->hide();
+        button->deleteLater();
+        // 让布局先收掉这一行，再统一重建，避免按钮“跳”一下。
+        QTimer::singleShot(0, this, &WorkbenchWindow::rebuildPinnedNav);
+    });
+    group->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
 void WorkbenchWindow::rebuildPinnedNav() {
     if (m_pinnedLayout == nullptr) {
         return;
     }
-    while (QLayoutItem* item = m_pinnedLayout->takeAt(0)) {
-        if (QWidget* widget = item->widget()) {
-            widget->hide();
-            widget->deleteLater();
-        }
-        delete item;
-    }
-    m_pinnedButtons.clear();
-    m_pinnedHint = nullptr;
-
     const QHash<QString, QString> labels = {
         {QStringLiteral("ball"), QStringLiteral("加速球")},
         {QStringLiteral("clean"), QStringLiteral("C 盘清理")},
@@ -662,6 +883,38 @@ void WorkbenchWindow::rebuildPinnedNav() {
         m_config->set(QStringLiteral("workbench.pinned"), pinned.join(QLatin1Char(',')));
         m_config->save();
     }
+
+    QSet<QString> before;
+    for (auto it = m_pinnedButtons.constBegin(); it != m_pinnedButtons.constEnd(); ++it) {
+        before.insert(it.key());
+    }
+    QSet<QString> afterConfig;
+    for (const QString& id : pinned) {
+        if (labels.contains(id)) {
+            afterConfig.insert(id);
+        }
+    }
+    const QSet<QString> removed = before - afterConfig;
+    const QSet<QString> added = afterConfig - before;
+    if (m_pinNavReady && removed.size() == 1 && added.isEmpty()) {
+        QPushButton* leaving = m_pinnedButtons.value(*removed.constBegin());
+        if (leaving != nullptr) {
+            m_pinnedButtons.remove(*removed.constBegin());
+            animatePinnedOut(leaving);
+            return;
+        }
+    }
+
+    while (QLayoutItem* item = m_pinnedLayout->takeAt(0)) {
+        if (QWidget* widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item;
+    }
+    m_pinnedButtons.clear();
+    m_pinnedHint = nullptr;
+
     for (const QString& id : pinned) {
         if (!labels.contains(id)) {
             continue;
@@ -702,12 +955,25 @@ void WorkbenchWindow::rebuildPinnedNav() {
         m_pinnedLayout->addWidget(button);
         m_pinnedButtons.insert(id, button);
     }
-    if (pinned.isEmpty()) {
-        m_pinnedHint = new QLabel(QStringLiteral("拖入卡片固定\n拖动排序 · 拖出移除"), m_pinnedHost);
-        m_pinnedHint->setObjectName(QStringLiteral("Tiny"));
+    if (m_pinnedButtons.isEmpty()) {
+        m_pinnedHint = new QLabel(m_pinnedHost);
+        m_pinnedHint->setObjectName(QStringLiteral("PinnedEmptyHint"));
         m_pinnedHint->setWordWrap(true);
+        m_pinnedHint->setAlignment(Qt::AlignCenter);
+        m_pinnedHint->setTextFormat(Qt::RichText);
+        m_pinnedHint->setContentsMargins(10, 16, 10, 16);
+        m_pinnedHint->setMinimumHeight(148);
         m_pinnedLayout->addWidget(m_pinnedHint);
+        updatePinnedEmptyHint();
     }
+    if (m_pinDropLine != nullptr) {
+        m_pinDropLine->raise();
+    }
+
+    if (m_pinNavReady && added.size() == 1) {
+        animatePinnedIn(m_pinnedButtons.value(*added.constBegin()));
+    }
+    m_pinNavReady = true;
     applySidebar();
 }
 
@@ -802,28 +1068,38 @@ void WorkbenchWindow::buildTray() {
     m_tray->setToolTip(QStringLiteral("奶娃工作台 v%1").arg(QString::fromLatin1(app::VERSION)));
 
     auto* menu = new RoundedMenu(this);
-    auto* open = menu->addAction(QStringLiteral("打开工作台"));
+    const QColor trayIcon = theme::palette().text;
+    auto* open = menu->addAction(makeNavIcon(QStringLiteral("overview"), trayIcon), QStringLiteral("打开工作台"));
     connect(open, &QAction::triggered, this, &WorkbenchWindow::showFromTray);
 
-    auto* boost = menu->addAction(QStringLiteral("立即加速"));
+    auto* boost = menu->addAction(makeNavIcon(QStringLiteral("boost"), trayIcon), QStringLiteral("立即加速"));
     connect(boost, &QAction::triggered, this, &WorkbenchWindow::runBoost);
 
+    auto* clip = menu->addAction(makeNavIcon(QStringLiteral("clipboard"), trayIcon), QStringLiteral("小剪切板"));
+    connect(clip, &QAction::triggered, this, &WorkbenchWindow::showClipboardPopup);
+
+    auto* cast = menu->addAction(makeNavIcon(QStringLiteral("projector"), trayIcon), QStringLiteral("投屏器"));
+    connect(cast, &QAction::triggered, this, [this] {
+        showPage(QStringLiteral("projector"));
+        showFromTray();
+    });
+
     menu->addSeparator();
-    auto* ball = menu->addAction(QStringLiteral("显示悬浮球"));
+    auto* ball = menu->addAction(makeNavIcon(QStringLiteral("ball"), trayIcon), QStringLiteral("显示悬浮球"));
     ball->setCheckable(true);
     m_trayBallAction = ball;
     connect(ball, &QAction::toggled, this, [this](bool checked) {
         setBallVisible(checked, true);
     });
 
-    auto* settings = menu->addAction(QStringLiteral("设置"));
+    auto* settings = menu->addAction(makeNavIcon(QStringLiteral("settings"), trayIcon), QStringLiteral("设置"));
     connect(settings, &QAction::triggered, this, [this] {
         showPage(QStringLiteral("settings"));
         showFromTray();
     });
 
     menu->addSeparator();
-    auto* quit = menu->addAction(QStringLiteral("退出"));
+    auto* quit = menu->addAction(makeNavIcon(QStringLiteral("quit"), trayIcon), QStringLiteral("退出"));
     connect(quit, &QAction::triggered, qApp, &QApplication::quit);
 
     m_tray->setContextMenu(menu);
@@ -837,6 +1113,12 @@ void WorkbenchWindow::buildTray() {
 
 bool WorkbenchWindow::cleanBusy() const {
     return m_cleanPage != nullptr && m_cleanPage->isBusy();
+}
+
+void WorkbenchWindow::startCleanScan() {
+    if (m_cleanPage != nullptr) {
+        m_cleanPage->refreshAll();
+    }
 }
 
 ClipPopup* WorkbenchWindow::ensureClipPopup() {
@@ -896,6 +1178,43 @@ void WorkbenchWindow::showClipboardPopup() {
                      .arg(m_clipPopup->isVisible() ? 1 : 0));
 }
 
+void WorkbenchWindow::restoreBackup(const QString& path) {
+    if (m_clipListener != nullptr) {
+        m_clipListener->stop();
+    }
+    if (m_clipOcr != nullptr) {
+        m_clipOcr->stop();
+    }
+    if (m_clipStore != nullptr) {
+        m_clipStore->suspend();
+    }
+    const backup::Result result = backup::restoreData(path);
+    if (m_clipStore != nullptr) {
+        m_clipStore->resume();
+    }
+    if (m_clipListener != nullptr) {
+        m_clipListener->start();
+    }
+    if (m_clipOcr != nullptr) {
+        m_clipOcr->start();
+    }
+    if (!result.ok) {
+        QMessageBox::warning(this, QStringLiteral("恢复失败"), result.message);
+        return;
+    }
+    if (m_clipPage != nullptr) {
+        m_clipPage->reload();
+    }
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("恢复完成"),
+        result.message + QStringLiteral("\n\n现在重启工作台吗？"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (answer == QMessageBox::Yes) {
+        QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList());
+        qApp->quit();
+    }
+}
+
 void WorkbenchWindow::applyClipboardSettings() {
     if (m_clipStore == nullptr) {
         return;
@@ -947,6 +1266,7 @@ void WorkbenchWindow::openConverter(const QStringList& paths) {
 }
 
 void WorkbenchWindow::displayPage(QString id) {
+    const QString previous = m_currentPage;
     QWidget* page = m_pages.value(id, nullptr);
     if (page == nullptr) {
         page = m_pages.value(QStringLiteral("overview"), nullptr);
@@ -968,15 +1288,14 @@ void WorkbenchWindow::displayPage(QString id) {
         refreshServiceState();
     } else if (id == QStringLiteral("overview")) {
         m_overview->reload();
+        refreshOverviewStats();
     } else if (id == QStringLiteral("ball")) {
         m_ballPage->refresh();
         refreshServiceState();
     } else if (id == QStringLiteral("clipboard")) {
         m_clipPage->reload();
     } else if (id == QStringLiteral("clean")) {
-        if (!m_cleanPage->hasData()) {
-            m_cleanPage->refreshAll();
-        }
+        // 打开页面只展示已有结果；扫描由用户点按钮触发，不自动扫盘。
     } else if (id == QStringLiteral("cursor")) {
         m_cursorPage->refreshStatus();
     } else if (id == QStringLiteral("network")) {
@@ -988,7 +1307,88 @@ void WorkbenchWindow::displayPage(QString id) {
     } else if (id == QStringLiteral("settings")) {
         m_settingsPage->refresh();
     }
+    if (!previous.isEmpty() && previous != id) {
+        fadeInPage(page);
+    }
     updateBackBar();
+}
+
+void WorkbenchWindow::fadeInPage(QWidget* page) {
+    if (page == nullptr || !m_config->getBool(QStringLiteral("workbench.page_animation"), true)) {
+        return;
+    }
+#ifdef Q_OS_WIN
+    BOOL animations = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
+    if (!animations) return;
+#endif
+    auto* effect = new QGraphicsOpacityEffect(page);
+    page->setGraphicsEffect(effect);
+    auto* animation = new QPropertyAnimation(effect, "opacity", page);
+    animation->setDuration(120);
+    animation->setStartValue(0.0);
+    animation->setEndValue(1.0);
+    animation->setEasingCurve(QEasingCurve::OutCubic);
+    connect(animation, &QPropertyAnimation::finished, page, [page, effect] {
+        if (page->graphicsEffect() == effect) page->setGraphicsEffect(nullptr);
+    });
+    animation->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void WorkbenchWindow::showDropOverlay(bool visible) {
+    if (m_dropOverlay == nullptr) return;
+    if (visible) {
+        m_dropOverlay->setGeometry(m_background->rect());
+        m_dropOverlay->show();
+        m_dropOverlay->raise();
+    } else {
+        m_dropOverlay->hide();
+    }
+}
+
+void WorkbenchWindow::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->mimeData()->hasUrls()) {
+        event->acceptProposedAction();
+        showDropOverlay(true);
+        return;
+    }
+    event->ignore();
+}
+
+void WorkbenchWindow::dragMoveEvent(QDragMoveEvent* event) {
+    if (event->mimeData()->hasUrls()) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
+
+void WorkbenchWindow::dragLeaveEvent(QDragLeaveEvent* event) {
+    Q_UNUSED(event);
+    showDropOverlay(false);
+}
+
+void WorkbenchWindow::dropEvent(QDropEvent* event) {
+    showDropOverlay(false);
+    QStringList paths;
+    for (const QUrl& url : event->mimeData()->urls()) {
+        if (!url.isLocalFile()) continue;
+        const QString path = url.toLocalFile();
+        if (QFileInfo(path).isFile()) paths << path;
+    }
+    if (paths.isEmpty()) {
+        event->ignore();
+        return;
+    }
+    event->acceptProposedAction();
+    openConverter(paths);
+}
+
+void WorkbenchWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    if (m_dropOverlay != nullptr && m_dropOverlay->isVisible() && m_background != nullptr) {
+        m_dropOverlay->setGeometry(m_background->rect());
+    }
 }
 
 void WorkbenchWindow::updateBackBar() {
@@ -1059,6 +1459,12 @@ void WorkbenchWindow::setBallVisible(bool visible, bool persist) {
     if (persist) {
         m_config->set(QStringLiteral("ball.enabled"), visible);
         m_config->save();
+        const QString text = visible ? QStringLiteral("悬浮球已显示。") : QStringLiteral("悬浮球已隐藏。");
+        if (isVisible() && !isMinimized()) {
+            Toast::notify(this, text, Toast::Info, 2000);
+        } else if (m_tray != nullptr) {
+            m_tray->showMessage(QStringLiteral("奶娃工作台"), text, QSystemTrayIcon::Information, 2000);
+        }
     }
 }
 
@@ -1070,6 +1476,7 @@ void WorkbenchWindow::runBoost() {
     if (m_boostRunning) {
         return;
     }
+    m_lastBoostAt = QDateTime::currentMSecsSinceEpoch();
     m_boostRunning = true;
     if (m_ballPage != nullptr) {
         m_ballPage->setBusy(true);
@@ -1108,6 +1515,7 @@ void WorkbenchWindow::runDeepBoost(const QString& strength) {
     if (m_boostRunning) {
         return;
     }
+    m_lastBoostAt = QDateTime::currentMSecsSinceEpoch();
     m_boostRunning = true;
     if (m_ballPage != nullptr) {
         m_ballPage->setBusy(true);
@@ -1152,6 +1560,10 @@ void WorkbenchWindow::applyOutcome(const BoostOutcome& outcome) {
             m_overview->setBoostSummary(QStringLiteral("加速失败：%1").arg(message));
         }
         applog::warn(QStringLiteral("加速失败：%1").arg(message));
+        if (m_autoBoostPending) {
+            m_autoBoostPending = false;
+            applog::warn(QStringLiteral("自动加速没有成功：%1").arg(message));
+        }
         if (m_ball != nullptr) {
             m_ball->showBoostError(outcome.isDeep());
         }
@@ -1180,6 +1592,48 @@ void WorkbenchWindow::applyOutcome(const BoostOutcome& outcome) {
     if (m_ball != nullptr) {
         m_ball->showBoostResult(outcome.releasedMB * 1024LL * 1024LL, outcome.isDeep());
     }
+    if (m_autoBoostPending) {
+        const int before = m_autoBoostPercent > 0 ? m_autoBoostPercent : outcome.percentBefore;
+        m_autoBoostPending = false;
+        if (m_tray != nullptr) {
+            m_tray->showMessage(QStringLiteral("内存 %1%，已自动加速").arg(before),
+                                QStringLiteral("释放了 %1 MB。").arg(outcome.releasedMB),
+                                QSystemTrayIcon::Information, 5000);
+        }
+    }
+}
+
+void WorkbenchWindow::refreshOverviewStats() {
+    if (m_overview == nullptr || m_clipStore == nullptr) return;
+    const qint64 dayStart = QDateTime(QDate::currentDate(), QTime(0, 0)).toSecsSinceEpoch();
+    const QVector<ClipItem> items = m_clipStore->query(QString(), false, false, QString(), QString(), 0, 2000);
+    int today = 0;
+    for (const ClipItem& item : items) {
+        if (item.createdAt >= dayStart) ++today;
+    }
+    m_overview->setClipboardSummary(today, items.size(), QFileInfo(m_clipStore->dbPath()).size());
+}
+
+void WorkbenchWindow::handleMemorySample(int percent, quint64 usedMB, quint64 totalMB) {
+    if (m_overview != nullptr) {
+        m_overview->setMemorySample(percent, usedMB, totalMB, m_memoryMonitor->percentHistory());
+    }
+    if (m_ballPage != nullptr) {
+        m_ballPage->setMemoryHistory(m_memoryMonitor->percentHistory(), percent, usedMB, totalMB);
+    }
+    if (!m_config->getBool(QStringLiteral("boost.auto_enabled"), false)) return;
+    if (m_boostRunning || m_serviceBusy) return;
+    const int threshold = qBound(70, m_config->getInt(QStringLiteral("boost.auto_threshold"), 85), 95);
+    const int cooldown = qBound(60, m_config->getInt(QStringLiteral("boost.auto_cooldown_s"), 300), 1800);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!memory_policy::shouldAutoBoost(percent, m_lastBoostAt, now, m_serviceBusy, threshold,
+                                       cooldown, memory_policy::userBusyFullscreen())) {
+        return;
+    }
+    m_autoBoostPending = true;
+    m_autoBoostPercent = percent;
+    applog::info(QStringLiteral("内存 %1% 达到阈值，自动加速").arg(percent));
+    runBoost();
 }
 
 void WorkbenchWindow::refreshServiceState() {
@@ -1321,6 +1775,8 @@ void WorkbenchWindow::closeEvent(QCloseEvent* event) {
     hide();
     m_config->save();
     if (action == QStringLiteral("destroy_ui")) {
+        // 界面销毁时悬浮球也一起收起来；配置仍是开启，下次打开工作台会再出现。
+        setBallVisible(false, false);
         destroyUi();
     }
 }

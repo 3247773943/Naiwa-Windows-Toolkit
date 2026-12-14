@@ -5,6 +5,7 @@
 #include "core/theme.h"
 
 #include "ui/page_header.h"
+#include "ui/toast.h"
 
 #include "ui/naiva.h"
 
@@ -12,6 +13,7 @@
 #include "core/config.h"
 #include "core/meminfo.h"
 #include "ui/brand.h"
+#include "ui/sparkline.h"
 
 #include <QComboBox>
 #include <QFrame>
@@ -87,7 +89,10 @@ BallPage::BallPage(Config* config, QWidget* parent)
     auto* row = new QHBoxLayout;
     m_boost = new QPushButton(QStringLiteral("立即加速"), hero);
     m_boost->setObjectName(QStringLiteral("Primary"));
-    connect(m_boost, &QPushButton::clicked, this, &BallPage::boostRequested);
+    connect(m_boost, &QPushButton::clicked, this, [this] {
+        Toast::notify(this, QStringLiteral("开始加速内存…"), Toast::Info, 1800);
+        emit boostRequested();
+    });
     row->addWidget(m_boost);
 
     m_toggle = new QPushButton(QStringLiteral("开启悬浮球"), hero);
@@ -109,6 +114,25 @@ BallPage::BallPage(Config* config, QWidget* parent)
     info->addLayout(row);
     heroLayout->addLayout(info, 1);
     layout->addWidget(hero);
+
+    auto* memory = new QFrame(content);
+    memory->setObjectName(QStringLiteral("Panel"));
+    auto* memoryLayout = new QVBoxLayout(memory);
+    memoryLayout->setContentsMargins(20, 18, 20, 18);
+    memoryLayout->setSpacing(8);
+    auto* memoryTitle = new QLabel(QStringLiteral("内存趋势"), memory);
+    memoryTitle->setObjectName(QStringLiteral("SectionTitle"));
+    memoryLayout->addWidget(memoryTitle);
+    m_memoryNow = new QLabel(QStringLiteral("正在采集最近 10 分钟的内存占用…"), memory);
+    m_memoryNow->setObjectName(QStringLiteral("Muted"));
+    memoryLayout->addWidget(m_memoryNow);
+    m_spark = new Sparkline(memory);
+    m_spark->setMinimumHeight(56);
+    memoryLayout->addWidget(m_spark);
+    auto* memoryHint = new QLabel(QStringLiteral("每 5 秒记一个点，最多留 120 个点；只读，不占内存。"), memory);
+    memoryHint->setObjectName(QStringLiteral("Tiny"));
+    memoryLayout->addWidget(memoryHint);
+    layout->addWidget(memory);
 
     auto* deep = new QFrame(content);
     deep->setObjectName(QStringLiteral("Panel"));
@@ -134,6 +158,7 @@ BallPage::BallPage(Config* config, QWidget* parent)
     m_deepBoost = new QPushButton(QStringLiteral("深度加速"), deep);
     m_deepBoost->setObjectName(QStringLiteral("Primary"));
     connect(m_deepBoost, &QPushButton::clicked, this, [this] {
+        Toast::notify(this, QStringLiteral("开始深度加速，可能需要几秒…"), Toast::Info, 2200);
         emit deepBoostRequested(m_strength->currentData().toString());
     });
     deepRow->addWidget(m_deepBoost);
@@ -213,7 +238,7 @@ BallPage::BallPage(Config* config, QWidget* parent)
     modeRow->addWidget(m_startMode);
     settingsLayout->addLayout(modeRow);
 
-    auto* hint = new QLabel(QStringLiteral("默认关；首次手动打开后，后续默认跟随工作台。"
+    auto* hint = new QLabel(QStringLiteral("默认开；第一次打开工作台时会跟着出现，之后可以在这里关掉。"
                                            "独立开机自启只影响悬浮球，不影响工作台本身。"),
                             settings);
     hint->setObjectName(QStringLiteral("Tiny"));
@@ -251,6 +276,16 @@ void BallPage::syncFromConfig() {
     if (index >= 0 && index != m_startMode->currentIndex()) {
         const QSignalBlocker blocker(m_startMode);
         m_startMode->setCurrentIndex(index);
+    }
+}
+
+void BallPage::setMemoryHistory(const QVector<int>& history, int percent, quint64 usedMB,
+                                 quint64 totalMB) {
+    if (m_spark != nullptr) m_spark->setValues(history);
+    if (m_memoryNow != nullptr) {
+        m_memoryNow->setText(QStringLiteral("当前 %1% · %2 / %3")
+                                 .arg(percent)
+                                 .arg(mbText(usedMB), mbText(totalMB)));
     }
 }
 

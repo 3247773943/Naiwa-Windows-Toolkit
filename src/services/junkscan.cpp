@@ -112,6 +112,7 @@ JunkReport scan(bool deep, clean_exec::ProgressFn progress, clean_exec::CancelFn
         }
     }
 
+    report.cancelled = cancel && cancel();
     std::sort(report.items.begin(), report.items.end(), [](const JunkItem& a, const JunkItem& b) {
         const int ra = tierRank(a.tier);
         const int rb = tierRank(b.tier);

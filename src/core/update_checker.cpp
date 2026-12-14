@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include "core/version.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -76,6 +77,16 @@ void UpdateChecker::request(bool direct) {
             info.url = QString::fromLatin1(kReleasesUrl);
         }
         info.notes = object.value(QStringLiteral("body")).toString();
+        const QJsonArray assets = object.value(QStringLiteral("assets")).toArray();
+        for (const QJsonValue& value : assets) {
+            const QJsonObject asset = value.toObject();
+            UpdateAsset item;
+            item.name = asset.value(QStringLiteral("name")).toString();
+            item.size = asset.value(QStringLiteral("size")).toVariant().toLongLong();
+            item.url = asset.value(QStringLiteral("browser_download_url")).toString();
+            item.digest = asset.value(QStringLiteral("digest")).toString();
+            if (!item.name.isEmpty() && !item.url.isEmpty()) info.assets.append(item);
+        }
         const QVersionNumber latest = QVersionNumber::fromString(info.version);
         const QVersionNumber current = QVersionNumber::fromString(QString::fromLatin1(app::VERSION));
         info.newer = !latest.isNull() && latest > current;

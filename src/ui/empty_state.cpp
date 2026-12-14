@@ -22,6 +22,7 @@ EmptyState::EmptyState(const QString& image, const QString& title, const QString
     layout->setContentsMargins(0, 8, 0, 8);
     layout->setSpacing(6);
     layout->setAlignment(Qt::AlignCenter);
+    setMinimumHeight(m_compact ? 228 : 300);
 
     m_image = new QLabel(this);
     m_image->setAlignment(Qt::AlignCenter);
@@ -61,8 +62,9 @@ void EmptyState::setMessage(const QString& title, const QString& text)
 void EmptyState::setCompact(bool compact)
 {
     m_compact = compact;
-    refreshImage();
     m_image->setFixedSize(compact ? QSize(160, 116) : QSize(220, 160));
+    setMinimumHeight(compact ? 228 : 300);
+    refreshImage();
 }
 
 QPushButton* EmptyState::actionButton() const
@@ -84,10 +86,13 @@ void EmptyState::refreshImage()
         m_image->setVisible(false);
         return;
     }
-    m_image->setVisible(true);
+    const QSize logical = m_compact ? QSize(160, 116) : QSize(220, 160);
+    const int scale = hidpi ? 2 : 1;
+    pixmap = pixmap.scaled(logical * scale, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     if (hidpi) {
         pixmap.setDevicePixelRatio(2.0);
     }
+    m_image->setVisible(true);
     m_image->setPixmap(pixmap);
 }
 

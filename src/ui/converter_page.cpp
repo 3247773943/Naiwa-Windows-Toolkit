@@ -1361,7 +1361,12 @@ void ConverterPage::buildUi() {
     connect(m_dropArea, &ConverterDropArea::browseRequested, this, [this] {
         const QStringList files = QFileDialog::getOpenFileNames(this, QStringLiteral("选择要转换的文件"), QString(),
                                                                convert::FormatRegistry::openFilter());
-        if (!files.isEmpty()) addFiles(files);
+        if (files.isEmpty()) {
+            Toast::notify(this, QStringLiteral("没有选择文件。"), Toast::Info, 1800);
+            return;
+        }
+        addFiles(files);
+        Toast::notify(this, QStringLiteral("已选择 %1 个文件。").arg(files.size()), Toast::Success, 2000);
     });
 }
 
@@ -3190,24 +3195,28 @@ QVector<ConversionJob> ConverterPage::buildJobs(const QString& target) {
 
 void ConverterPage::startBatch() {
     if (m_batchRunning) return;
+    const auto fail = [this](const QString& message) {
+        setStatus(message, true);
+        Toast::notify(this, message, Toast::Warning, 3000);
+    };
     const QString target = m_targetCombo != nullptr ? m_targetCombo->currentData().toString() : QString();
     if (target.isEmpty()) {
-        setStatus(QStringLiteral("先放入文件，选一个转换目标。"), true);
+        fail(QStringLiteral("先放入文件，选一个转换目标。"));
         return;
     }
     const QStringList paths = participatingPaths();
     if (paths.isEmpty()) {
-        setStatus(QStringLiteral("当前目标没有能参与的文件。"), true);
+        fail(QStringLiteral("当前目标没有能参与的文件。"));
         return;
     }
     if (target == QStringLiteral("pdf-split")) {
         if (!convert::PdfEngine::qpdfAvailable()) {
-            setStatus(QStringLiteral("拆分 PDF 需要 qpdf，先去插件中心装上。"), true);
+            fail(QStringLiteral("拆分 PDF 需要 qpdf，先去插件中心装上。"));
             openPluginCenter(QStringLiteral("qpdf"));
             return;
         }
         if (!validatePageRange(true)) {
-            setStatus(QStringLiteral("页码写法不对，先改一下再开始。"), true);
+            fail(QStringLiteral("页码写法不对，先改一下再开始。"));
             return;
         }
     }
@@ -3219,7 +3228,7 @@ void ConverterPage::startBatch() {
         if (category != Category::Image) allImages = false;
     }
     if (needsOffice && !convert::OfficeEngine::available()) {
-        setStatus(QStringLiteral("Word/Excel/PPT 需要本机 Office/WPS 或 LibreOffice，先装一个。"), true);
+        fail(QStringLiteral("Word/Excel/PPT 需要本机 Office/WPS 或 LibreOffice，先装一个。"));
         openPluginCenter(QStringLiteral("libreoffice"));
         return;
     }
@@ -3228,28 +3237,28 @@ void ConverterPage::startBatch() {
          || target == QStringLiteral("mp3") || target == QStringLiteral("wav") || target == QStringLiteral("m4a")
          || target == QStringLiteral("flac") || target == QStringLiteral("audio-mp3"))
         && !convert::FfmpegEngine::available()) {
-        setStatus(QStringLiteral("音视频转换需要 FFmpeg，先在插件中心装上。"), true);
+        fail(QStringLiteral("音视频转换需要 FFmpeg，先在插件中心装上。"));
         openPluginCenter(QStringLiteral("ffmpeg"));
         return;
     }
     if (target == QStringLiteral("extract") && !convert::ArchiveEngine::available()) {
-        setStatus(QStringLiteral("解压需要系统里的 tar.exe，这个 Windows 版本似乎没有。"), true);
+        fail(QStringLiteral("解压需要系统里的 tar.exe，这个 Windows 版本似乎没有。"));
         return;
     }
     if (target == QStringLiteral("pdf") && !convert::PdfEngine::qpdfAvailable()
         && !convert::PdfRender::available()) {
-        setStatus(QStringLiteral("合并 PDF 需要 qpdf 或系统 PDF 渲染，这台电脑两样都没有，先去插件中心装 qpdf。"), true);
+        fail(QStringLiteral("合并 PDF 需要 qpdf 或系统 PDF 渲染，这台电脑两样都没有，先去插件中心装 qpdf。"));
         openPluginCenter(QStringLiteral("qpdf"));
         return;
     }
     const QString outputDir = currentOutputDir();
     if (!QDir().mkpath(outputDir)) {
-        setStatus(QStringLiteral("输出文件夹建不了：%1。换一个位置试试。").arg(QDir::toNativeSeparators(outputDir)), true);
+        fail(QStringLiteral("输出文件夹建不了：%1。换一个位置试试。").arg(QDir::toNativeSeparators(outputDir)));
         return;
     }
     QVector<ConversionJob> jobs = buildJobs(target);
     if (jobs.isEmpty()) {
-        setStatus(QStringLiteral("没有可以开始的转换。"), true);
+        fail(QStringLiteral("没有可以开始的转换。"));
         return;
     }
     m_runQueue = jobs;
@@ -3271,6 +3280,7 @@ void ConverterPage::startBatch() {
     refreshQueue();
     refreshButtons();
     setStatus(QStringLiteral("开始转换 %1 个文件…").arg(m_batchTotal));
+    Toast::notify(this, QStringLiteral("开始转换：共 %1 个文件。").arg(m_batchTotal), Toast::Info, 2200);
     launchNext();
 }
 
@@ -3292,6 +3302,11 @@ void ConverterPage::launchNext() {
                           .arg(QDir::toNativeSeparators(outputDir)),
                       true);
         }
+        Toast::notify(this,
+                      m_batchFailed == 0
+                          ? QStringLiteral("转换完成：%1 个文件，全部成功。").arg(m_batchDone)
+                          : QStringLiteral("转换完成：成功 %1 个，失败 %2 个。").arg(m_batchDone).arg(m_batchFailed),
+                      m_batchFailed == 0 ? Toast::Success : Toast::Warning, 2800);
         if (m_lastResultLabel != nullptr && !m_lastOutputPath.isEmpty()) {
             m_lastResultLabel->setText(QStringLiteral("上次结果：%1").arg(QDir::toNativeSeparators(m_lastOutputPath)));
             m_viewLastButton->setVisible(true);

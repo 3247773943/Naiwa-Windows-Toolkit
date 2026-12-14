@@ -25,6 +25,10 @@ QStringList ScrcpyEngine::buildArgs(const QString& serial, const Params& params,
     args << QStringLiteral("--no-clipboard-autosync");
     if (!windowTitle.isEmpty()) args << QStringLiteral("--window-title") << windowTitle;
     if (params.turnScreenOff) args << QStringLiteral("-S");
+    if (!params.recordPath.isEmpty()) {
+        args << QStringLiteral("--record") << params.recordPath;
+        args << QStringLiteral("--record-format") << QStringLiteral("mp4");
+    }
     if (params.osdFps || params.osdTraffic) args << QStringLiteral("--print-fps");
     return args;
 }

@@ -1,6 +1,7 @@
 #include "ui/projector_guide.h"
 
 #include "core/theme.h"
+#include "ui/toast.h"
 
 #include <QFrame>
 #include <QHBoxLayout>
@@ -107,10 +108,16 @@ void ProjectorGuide::buildUi() {
     connect(m_nextButton, &QPushButton::clicked, this, [this] {
         if (m_step < kPageCount - 1) {
             setStep(m_step + 1);
+            Toast::notify(this, QStringLiteral("进入第 %1 / %2 步。").arg(m_step + 1).arg(kPageCount),
+                          Toast::Info, 1600);
             return;
         }
+        QWidget* host = parentWidget();
         hide();
         emit accepted();
+        if (host != nullptr && host->isVisible()) {
+            Toast::notify(host, QStringLiteral("说明看完了，可以开始投屏。"), Toast::Success, 2200);
+        }
     });
     connect(m_closeButton, &QPushButton::clicked, this, [this] {
         hide();

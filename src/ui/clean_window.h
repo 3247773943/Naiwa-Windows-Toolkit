@@ -49,6 +49,23 @@ struct CleanLoadResult {
     junkscan::JunkReport junk;
 };
 
+struct StorageAnalysisResult {
+    storage_scan::StorageReport dirs;
+    storage_scan::LargeFileReport large;
+};
+
+class UsageBars : public QWidget {
+public:
+    explicit UsageBars(QWidget* parent = nullptr);
+    void setItems(const QVector<storage_scan::DirUsage>& items);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    QVector<storage_scan::DirUsage> m_items;
+};
+
 // 提醒（数据结构）：工作线程只往这里写 done/total/path，界面用 150ms 定时器读；
 // 两边都被 mutex 保护，这样跨线程就不用为了「刷新一个百分比」去发跨线程信号。
 struct ScanProgress {
@@ -76,8 +93,10 @@ private:
     void applyJunk(const junkscan::JunkReport& report);
     void rebuildTree();
     void updateSelection();
-    void setBusy(bool busy, const QString& label);
+    void setBusy(bool busy, const QString& label, bool scanning = false);
     void startLoad(bool deep);
+    void startAnalysis();
+    void applyAnalysis(const StorageAnalysisResult& result);
     void updateScanProgress();
 
     QVector<junkscan::JunkItem> selectedItems() const;
@@ -117,10 +136,16 @@ private:
     QTreeWidget* m_tree = nullptr;
     QLabel* m_emptyHint = nullptr;
     EmptyState* m_emptyState = nullptr;
+    QComboBox* m_analysisDrive = nullptr;
+    QPushButton* m_btnAnalyze = nullptr;
+    QPushButton* m_btnAnalyzeCancel = nullptr;
+    QProgressBar* m_analysisBar = nullptr;
+    QLabel* m_analysisStatus = nullptr;
+    UsageBars* m_usageBars = nullptr;
+    QTableWidget* m_largeTable = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_selectedLabel = nullptr;
     QProgressBar* m_scanBar = nullptr;
-    QPushButton* m_btnCancel = nullptr;
     QPushButton* m_btnRefresh = nullptr;
     QPushButton* m_btnDeep = nullptr;
     QPushButton* m_btnClean = nullptr;
@@ -131,5 +156,7 @@ private:
     QCheckBox* m_chkIgnored = nullptr;
 
     QFutureWatcher<CleanLoadResult>* m_loadWatcher = nullptr;
+    QFutureWatcher<StorageAnalysisResult>* m_analysisWatcher = nullptr;
     QFutureWatcher<clean_exec::CleanReport>* m_cleanWatcher = nullptr;
+    std::shared_ptr<std::atomic_bool> m_analysisCancel;
 };

@@ -206,6 +206,7 @@ void ClipStore::setLimits(int maxItems, bool markSensitive)
 
 bool ClipStore::open()
 {
+    m_ok = false;
     const auto connectDb = [this]() {
         if (QSqlDatabase::contains(m_connName)) {
             QSqlDatabase::removeDatabase(m_connName);
@@ -302,6 +303,33 @@ void ClipStore::migrate()
         || !index.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_clip_pin ON clip_items(is_pinned, updated_at DESC)"))) {
         logger::warn(QStringLiteral("clip"), QStringLiteral("剪贴板索引创建失败：%1").arg(index.lastError().text()));
     }
+}
+
+bool ClipStore::checkpoint()
+{
+    if (!m_ok) {
+        return false;
+    }
+    QSqlQuery query(m_db);
+    return query.exec(QStringLiteral("PRAGMA wal_checkpoint(TRUNCATE)"));
+}
+
+bool ClipStore::suspend()
+{
+    if (!m_ok) {
+        return true;
+    }
+    m_ok = false;
+    close();
+    return true;
+}
+
+bool ClipStore::resume()
+{
+    if (m_ok) {
+        return true;
+    }
+    return open();
 }
 
 void ClipStore::close()

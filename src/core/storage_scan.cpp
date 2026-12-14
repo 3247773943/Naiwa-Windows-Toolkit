@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <queue>
 #include <thread>
 #include <vector>
 
@@ -348,6 +349,88 @@ StorageReport analyze(const QString& rootPath, int budgetMs, std::function<bool(
     if (report.truncated) {
         report.insights << QStringLiteral("本次统计达到时间上限，部分目录只算了一部分；再点一次「重新扫描」会重新从头量。");
     }
+    return report;
+}
+
+LargeFileReport scanLargeFiles(const QString& rootPath, qint64 minBytes, int limit, int budgetMs,
+                               std::function<bool()> cancel, ProgressFn progress) {
+    LargeFileReport report;
+    report.root = QDir::cleanPath(rootPath);
+    const QDateTime started = QDateTime::currentDateTime();
+    const QDateTime deadline = started.addMSecs(budgetMs);
+    const int keep = qBound(1, limit, 200);
+
+    struct SmallerFirst {
+        bool operator()(const LargeFile& a, const LargeFile& b) const { return a.size > b.size; }
+    };
+    std::priority_queue<LargeFile, std::vector<LargeFile>, SmallerFirst> heap;
+    qint64 seen = 0;
+
+    const auto skipDir = [](const QString& path) {
+        const QString name = QFileInfo(path).fileName().toLower();
+        if (name == QLatin1String("$recycle.bin") || name == QLatin1String("system volume information")) {
+            return true;
+        }
+        const QString lower = QDir::fromNativeSeparators(path).toLower();
+        return lower.endsWith(QStringLiteral("/windows/winsxs"));
+    };
+
+    std::function<bool(const QString&)> walk = [&](const QString& dirPath) {
+        if (cancel && cancel()) {
+            report.cancelled = true;
+            return false;
+        }
+        if (QDateTime::currentDateTime() > deadline) {
+            report.truncated = true;
+            return false;
+        }
+        QDir dir(dirPath);
+        const QFileInfoList entries = dir.entryInfoList(
+            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::Name);
+        if (entries.isEmpty() && !dir.exists()) {
+            ++report.permissionErrors;
+            return true;
+        }
+        for (const QFileInfo& entry : entries) {
+            if (cancel && cancel()) {
+                report.cancelled = true;
+                return false;
+            }
+            if (QDateTime::currentDateTime() > deadline) {
+                report.truncated = true;
+                return false;
+            }
+            if (entry.isSymLink() || entry.isJunction()) continue;
+            if (entry.isDir()) {
+                if (skipDir(entry.absoluteFilePath())) continue;
+                if (!walk(entry.absoluteFilePath())) return false;
+                continue;
+            }
+            ++seen;
+            if ((seen & 0x1FF) == 0 && progress) {
+                progress(static_cast<int>(seen & 0x7FFFFFFF), 0, entry.absolutePath());
+            }
+            if (entry.size() < minBytes) continue;
+            LargeFile file;
+            file.path = QDir::cleanPath(entry.absoluteFilePath());
+            file.size = entry.size();
+            file.modified = entry.lastModified();
+            heap.push(file);
+            if (static_cast<int>(heap.size()) > keep) heap.pop();
+        }
+        return true;
+    };
+
+    walk(report.root);
+    report.files.reserve(static_cast<int>(heap.size()));
+    while (!heap.empty()) {
+        report.files.append(heap.top());
+        heap.pop();
+    }
+    std::sort(report.files.begin(), report.files.end(),
+              [](const LargeFile& a, const LargeFile& b) { return a.size > b.size; });
+    report.scanned = true;
+    report.elapsedMs = started.msecsTo(QDateTime::currentDateTime());
     return report;
 }
 

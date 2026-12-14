@@ -274,11 +274,19 @@ void ClipPopup::copyCurrent() {
         return;
     }
     QString message;
+    QWidget* host = parentWidget();
     if (!clip_actions::copyToClipboard(m_items.at(row), m_listener, this, &message)) {
         m_status->setText(message);
+        if (host != nullptr && host->isVisible()) {
+            Toast::notify(host, message, Toast::Warning, 3000);
+        }
         return;
     }
     hide();
+    if (host != nullptr && host->isVisible()) {
+        Toast::notify(host, message.isEmpty() ? QStringLiteral("已复制到剪贴板。") : message,
+                      Toast::Success, 2400);
+    }
 }
 
 void ClipPopup::pasteCurrent() {

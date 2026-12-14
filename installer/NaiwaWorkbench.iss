@@ -1,7 +1,7 @@
 ; 奶娃工作台 Inno Setup 6 安装脚本
 ; 先运行 build-portable.ps1，把 dist\NaiwaWorkbench 准备好，再用 ISCC 编译本文件。
 #define MyAppName "奶娃工作台"
-#define MyAppVersion "1.0.0.4"
+#define MyAppVersion "1.0.0.5"
 #define MyAppPublisher "书写晴天"
 #define MyAppExeName "NaiwaWorkbench.exe"
 
@@ -37,7 +37,10 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "deepservice"; Description: "安装深度加速服务"; GroupDescription: "附加任务："
 
 [Files]
-Source: "..\dist\NaiwaWorkbench\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\NaiwaWorkbench\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "portable.flag,data\*,data\*\*"
+
+[Dirs]
+Name: "{app}\录像\投屏录像"; Permissions: users-modify
 
 [Icons]
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon

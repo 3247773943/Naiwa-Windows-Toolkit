@@ -33,6 +33,8 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 Copy-Item $exe (Join-Path $out "NaiwaWorkbench.exe")
 Copy-Item (Join-Path $build "$Configuration/resources") (Join-Path $out "resources") -Recurse
 Copy-Item (Join-Path $root "README.md") (Join-Path $out "README.md")
+# 便携版标记：有它，数据放 exe 旁边的 data，不碰本机 LocalAppData。
+New-Item -ItemType File -Force -Path (Join-Path $out "portable.flag") | Out-Null
 # 文件转换靠 tools/ffmpeg，投屏器靠 tools/adb + tools/scrcpy；以前没带，包里这两个板块是残的。
 Copy-Item (Join-Path $build "$Configuration/tools") (Join-Path $out "tools") -Recurse
 
@@ -61,6 +63,10 @@ if ($deployTest.ExitCode -ne 0) { throw ("便携包服务依赖自检失败，�
 
 $clipTest = Start-Process -FilePath (Join-Path $out "NaiwaWorkbench.exe") -ArgumentList "--clip-selftest" -Wait -PassThru
 if ($clipTest.ExitCode -ne 0) { throw ("便携包剪贴板自检失败，退出码 " + $clipTest.ExitCode) }
+
+# 自检会在便携目录写 data（配置、日志、自检报告），不能带进压缩包或安装包。
+$dataDir = Join-Path $out "data"
+if (Test-Path $dataDir) { Remove-Item -Recurse -Force $dataDir }
 
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path (Join-Path $out "*") -DestinationPath $zip -CompressionLevel Optimal

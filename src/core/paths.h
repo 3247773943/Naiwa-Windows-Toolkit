@@ -5,6 +5,9 @@
 namespace paths {
 
 QString dataDir();
+QString portableFlagFile();
+// 便携版：exe 同目录有 portable.flag 时，数据放 exe/data；环境变量 NAIWA_DATA_DIR 优先。
+bool portable();
 QString configDir();
 QString configFile();
 QString programDir();

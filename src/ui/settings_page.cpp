@@ -8,17 +8,23 @@
 #include <QSlider>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QVersionNumber>
 #include "ui/settings_page.h"
 
 #include "ui/page_header.h"
+#include "ui/toast.h"
+#include "ui/update_dialog.h"
 
 #include "core/autostart.h"
+#include "core/backup.h"
+#include "core/clip_store.h"
 #include "core/config.h"
 #include "core/paths.h"
 #include "core/update_checker.h"
 #include "core/version.h"
 
 #include "core/theme.h"
+#include "core/window_effects.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -28,6 +34,7 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -66,9 +73,10 @@ QHBoxLayout* makeRow(const QString& label, const QString& hint, QWidget* value, 
 
 } // namespace
 
-SettingsPage::SettingsPage(Config* config, QWidget* parent)
+SettingsPage::SettingsPage(Config* config, ClipStore* clipStore, QWidget* parent)
     : QWidget(parent)
-    , m_config(config) {
+    , m_config(config)
+    , m_clipStore(clipStore) {
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     m_scroll = new QScrollArea(this);
@@ -184,6 +192,27 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
     appearanceLayout->addLayout(makeRow(QStringLiteral("颜色模式"),
                                         QStringLiteral("白天用暖白配色；跟随时间会在早上 7 点切浅色、晚上 7 点切深色。"),
                                         m_theme, appearance));
+
+    m_mica = new QCheckBox(QStringLiteral("Win11 圆角与云母（试验）"), appearance);
+    const bool micaReady = window_effects::supported();
+    m_mica->setEnabled(micaReady);
+    if (!micaReady) {
+        m_mica->setText(QStringLiteral("Win11 圆角与云母（需要 Windows 11）"));
+    }
+    connect(m_mica, &QCheckBox::toggled, this, [this](bool checked) {
+        if (m_syncing) {
+            return;
+        }
+        m_config->set(QStringLiteral("workbench.mica"), checked);
+        m_config->save();
+        emit settingsChanged();
+        Toast::notify(this, checked ? QStringLiteral("Win11 圆角与云母已开启（试验）。")
+                                     : QStringLiteral("Win11 圆角与云母已关闭。"),
+                     Toast::Info, 2200);
+    });
+    appearanceLayout->addLayout(makeRow(QStringLiteral("窗口效果"),
+                                        QStringLiteral("Win11 上给窗口加圆角和云母材质；背景图片模式下只留圆角。"),
+                                        m_mica, appearance));
     layout->addWidget(appearance);
 
     QVBoxLayout* clipboardLayout = nullptr;
@@ -266,6 +295,83 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
     clipboardLayout->addLayout(clipboardGrid);
     layout->addWidget(clipboardPanel);
 
+    QVBoxLayout* dataLayout = nullptr;
+    auto* dataPanel = makePanel(content, &dataLayout);
+    auto* dataTitle = new QLabel(QStringLiteral("数据与备份"), dataPanel);
+    dataTitle->setObjectName(QStringLiteral("SectionTitle"));
+    dataLayout->addWidget(dataTitle);
+    auto* dataText = new QLabel(
+        QStringLiteral("配置和剪贴板历史可以打包带走。恢复会覆盖当前配置，导入前会先留一份旧配置。"),
+        dataPanel);
+    dataText->setObjectName(QStringLiteral("Muted"));
+    dataText->setWordWrap(true);
+    dataLayout->addWidget(dataText);
+    m_backupClipboard = new QCheckBox(QStringLiteral("连同剪贴板历史一起备份（可能比较大）"), dataPanel);
+    m_backupClipboard->setChecked(true);
+    dataLayout->addWidget(m_backupClipboard);
+    auto* dataButtons = new QHBoxLayout;
+    dataButtons->setSpacing(8);
+    auto* exportButton = new QPushButton(QStringLiteral("导出备份…"), dataPanel);
+    exportButton->setObjectName(QStringLiteral("Ghost"));
+    auto* restoreButton = new QPushButton(QStringLiteral("恢复备份…"), dataPanel);
+    restoreButton->setObjectName(QStringLiteral("Ghost"));
+    dataButtons->addWidget(exportButton);
+    dataButtons->addWidget(restoreButton);
+    dataButtons->addStretch();
+    dataLayout->addLayout(dataButtons);
+    m_dataStatus = new QLabel(QStringLiteral("数据目录：%1").arg(QDir::toNativeSeparators(paths::dataDir())),
+                              dataPanel);
+    m_dataStatus->setObjectName(QStringLiteral("Tiny"));
+    m_dataStatus->setWordWrap(true);
+    m_dataStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    dataLayout->addWidget(m_dataStatus);
+    auto* portableHint = new QLabel(
+        paths::portable()
+            ? QStringLiteral("当前是便携版，数据就在程序旁边的 data 目录。")
+            : QStringLiteral("当前是安装版，数据在 LocalAppData；便携版会放在程序旁边的 data 目录。"),
+        dataPanel);
+    portableHint->setObjectName(QStringLiteral("Tiny"));
+    portableHint->setWordWrap(true);
+    dataLayout->addWidget(portableHint);
+    layout->addWidget(dataPanel);
+
+    connect(exportButton, &QPushButton::clicked, this, [this] {
+        const QString start = QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+                                  .filePath(backup::defaultFileName());
+        QString path = QFileDialog::getSaveFileName(this, QStringLiteral("导出工作台备份"), start,
+                                                    QStringLiteral("压缩包 (*.zip)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        if (!path.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
+            path += QStringLiteral(".zip");
+        }
+        if (m_clipStore != nullptr) {
+            m_clipStore->checkpoint();
+        }
+        const backup::Result result = backup::exportData(path, m_backupClipboard->isChecked());
+        m_dataStatus->setText(result.message);
+        Toast::notify(this, result.message, result.ok ? Toast::Success : Toast::Warning, 3200);
+    });
+    connect(restoreButton, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(
+            this, QStringLiteral("选择工作台备份"),
+            QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+            QStringLiteral("压缩包 (*.zip)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        const auto answer = QMessageBox::question(
+            this, QStringLiteral("恢复备份"),
+            QStringLiteral("恢复会覆盖当前配置和剪贴板历史。\n原配置会先留一份备份，恢复完需要重启工作台。继续？"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes) {
+            return;
+        }
+        m_dataStatus->setText(QStringLiteral("正在恢复…"));
+        emit restoreRequested(path);
+    });
+
     QVBoxLayout* updateLayout = nullptr;
     auto* updatePanel = makePanel(content, &updateLayout);
     auto* updateTitle = new QLabel(QStringLiteral("版本更新"), updatePanel);
@@ -276,6 +382,11 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
     m_updateStatus->setObjectName(QStringLiteral("Muted"));
     m_updateStatus->setWordWrap(true);
     updateLayout->addWidget(m_updateStatus);
+    m_updatePending = new QLabel(updatePanel);
+    m_updatePending->setObjectName(QStringLiteral("Muted"));
+    m_updatePending->setWordWrap(true);
+    m_updatePending->setVisible(false);
+    updateLayout->addWidget(m_updatePending);
     auto* updateButtons = new QHBoxLayout;
     updateButtons->setSpacing(8);
     m_checkUpdate = new QPushButton(QStringLiteral("检查更新"), updatePanel);
@@ -358,12 +469,16 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
             m_autostart->setChecked(!checked);
             m_syncing = false;
             m_hint->setText(error);
+            Toast::notify(this, QStringLiteral("开机自启设置失败，稍后再试一次。"), Toast::Warning, 2600);
             return;
         }
         m_config->set(QStringLiteral("workbench.autostart"), checked);
         m_config->save();
         m_hint->setText(QStringLiteral("开机自启：%1").arg(checked ? QStringLiteral("已开启") : QStringLiteral("已关闭")));
         emit settingsChanged();
+        Toast::notify(this, checked ? QStringLiteral("开机自启已开启，登录后会进托盘。")
+                                     : QStringLiteral("开机自启已关闭。"),
+                      checked ? Toast::Success : Toast::Info, 2400);
     });
 
     connect(m_closeAction, &QComboBox::currentIndexChanged, this, [this](int) {
@@ -420,6 +535,9 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
         m_hint->setText(on ? QStringLiteral("图片文字识别已打开，新复制的图片会慢慢识别。")
                            : QStringLiteral("图片文字识别已关闭，已识别的内容还留着。"));
         emit clipboardSettingsChanged();
+        Toast::notify(this, on ? QStringLiteral("图片文字识别已开启。")
+                               : QStringLiteral("图片文字识别已关闭，已有文字还留着。"),
+                      Toast::Info, 2400);
     });
     connect(m_clipPlain, &QCheckBox::toggled, this, [this](bool on) {
         if (m_syncing) {
@@ -430,6 +548,9 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
         m_hint->setText(on ? QStringLiteral("纯文本粘贴已打开，点按钮会顺手按 Ctrl+V。")
                            : QStringLiteral("纯文本粘贴已关闭，只复制文字。") );
         emit clipboardSettingsChanged();
+        Toast::notify(this, on ? QStringLiteral("纯文本粘贴已开启。")
+                               : QStringLiteral("纯文本粘贴已关闭，只复制文字。"),
+                      Toast::Info, 2200);
     });
     connect(m_hotkeyMode, &QComboBox::currentIndexChanged, this, [this](int) { saveHotkey(); });
     connect(m_ballMenu, &QCheckBox::toggled, this, [this](bool on) {
@@ -440,6 +561,9 @@ SettingsPage::SettingsPage(Config* config, QWidget* parent)
         m_config->save();
         m_hint->setText(on ? QStringLiteral("加速球右键菜单已显示剪贴板。")
                            : QStringLiteral("加速球右键菜单已隐藏剪贴板。"));
+        Toast::notify(this, on ? QStringLiteral("加速球右键已显示剪贴板。")
+                               : QStringLiteral("加速球右键已隐藏剪贴板。"),
+                      Toast::Info, 2200);
     });
     connect(m_hotkeyEdit, &QKeySequenceEdit::editingFinished, this, &SettingsPage::saveHotkey);
     connect(m_hotkeyTarget, &QComboBox::currentIndexChanged, this, [this](int) { saveHotkey(); });
@@ -488,10 +612,16 @@ void SettingsPage::runUpdateCheck(bool automatic) {
             }
             const QString current = QString::fromLatin1(app::VERSION);
             if (info.newer) {
-                m_updateStatus->setText(QStringLiteral("发现新版本 %1（当前 v%2）。点上方的“打开发布页”下载。")
+                m_updateStatus->setText(QStringLiteral("发现新版本 %1（当前 v%2）。")
                                             .arg(info.tag, current));
                 if (m_updateAutomatic) {
-                    emit updateFound(info.tag, info.url, info.notes);
+                    emit updateFound(info);
+                } else {
+                    auto* dialog = new UpdateDialog(this, m_config, info);
+                    dialog->setAttribute(Qt::WA_DeleteOnClose);
+                    dialog->show();
+                    dialog->raise();
+                    dialog->activateWindow();
                 }
             } else {
                 m_updateStatus->setText(QStringLiteral("已是最新版本（v%1）；发布页最新为 %2。")
@@ -577,6 +707,7 @@ void SettingsPage::refresh() {
     const int themeIndex = m_theme->findData(m_config->getString(QStringLiteral("workbench.theme"),
                                                                   QStringLiteral("dark")));
     m_theme->setCurrentIndex(themeIndex >= 0 ? themeIndex : 0);
+    m_mica->setChecked(m_config->getBool(QStringLiteral("workbench.mica"), false));
 
     const QString background = m_config->getString(QStringLiteral("workbench.background"));
     const bool hasPath = !background.isEmpty();
@@ -617,6 +748,34 @@ void SettingsPage::refresh() {
     m_popupPosition->setCurrentIndex(positionIndex >= 0 ? positionIndex : 0);
     m_syncing = false;
     updateHotkeyState();
+
+    const QString pending = m_config->getString(QStringLiteral("update.pending_version"));
+    if (pending.isEmpty() || m_updatePending == nullptr) {
+        if (m_updatePending != nullptr) {
+            m_updatePending->clear();
+            m_updatePending->setVisible(false);
+        }
+        return;
+    }
+    auto parseVersion = [](QString text) {
+        text = text.trimmed();
+        if (text.startsWith(QLatin1Char('v'), Qt::CaseInsensitive)) {
+            text.remove(0, 1);
+        }
+        return QVersionNumber::fromString(text);
+    };
+    const QVersionNumber pendingVersion = parseVersion(pending);
+    const QVersionNumber currentVersion = parseVersion(QString::fromLatin1(app::VERSION));
+    if (pendingVersion.isNull() || (!currentVersion.isNull() && currentVersion >= pendingVersion)) {
+        m_config->set(QStringLiteral("update.pending_version"), QString());
+        m_config->save();
+        m_updatePending->clear();
+        m_updatePending->setVisible(false);
+        return;
+    }
+    m_updatePending->setText(QStringLiteral("上次更新到 %1 没有装完。可以点“检查更新”再试，或者打开发布页手动下载。")
+                                 .arg(pending));
+    m_updatePending->setVisible(true);
 }
 
 QWidget* SettingsPage::takeClipboardPanel() {

@@ -1,7 +1,10 @@
 #pragma once
 
+#include "core/update_checker.h"
+
 #include <QWidget>
 
+class ClipStore;
 class Config;
 class UpdateChecker;
 class QCheckBox;
@@ -19,7 +22,7 @@ class SettingsPage : public QWidget {
     Q_OBJECT
 
 public:
-    explicit SettingsPage(Config* config, QWidget* parent = nullptr);
+    explicit SettingsPage(Config* config, ClipStore* clipStore = nullptr, QWidget* parent = nullptr);
 
     void refresh();
     void setHotkeyState(bool registered, bool enabled, const QString& detail);
@@ -33,7 +36,8 @@ public slots:
 signals:
     void settingsChanged();
     void clipboardSettingsChanged();
-    void updateFound(const QString& tag, const QString& url, const QString& notes);
+    void updateFound(const UpdateInfo& info);
+    void restoreRequested(const QString& path);
 
 private:
     void pickBackground();
@@ -44,11 +48,15 @@ private:
     void updateHotkeyState();
 
     Config* m_config = nullptr;
+    ClipStore* m_clipStore = nullptr;
+    QLabel* m_dataStatus = nullptr;
+    QCheckBox* m_backupClipboard = nullptr;
     QLineEdit* m_userName = nullptr;
     QCheckBox* m_autostart = nullptr;
     QComboBox* m_closeAction = nullptr;
     QComboBox* m_startPage = nullptr;
     QComboBox* m_theme = nullptr;
+    QCheckBox* m_mica = nullptr;
     QLabel* m_hint = nullptr;
     QLabel* m_backgroundName = nullptr;
     QPushButton* m_pickBackground = nullptr;
@@ -70,6 +78,7 @@ private:
     bool m_hotkeyRegistered = false;
     QString m_hotkeyDetail;
     QLabel* m_updateStatus = nullptr;
+    QLabel* m_updatePending = nullptr;
     QPushButton* m_checkUpdate = nullptr;
     QPushButton* m_openReleases = nullptr;
     UpdateChecker* m_updater = nullptr;

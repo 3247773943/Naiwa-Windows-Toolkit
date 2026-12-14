@@ -71,6 +71,26 @@ void drawGlyph(QPainter& p, const QString& id, const QColor& color) {
         p.drawLine(QPointF(16.8, 7.0), QPointF(16.8, 12.0));
         p.drawLine(QPointF(14.4, 10.0), QPointF(16.8, 12.4));
         p.drawLine(QPointF(19.2, 10.0), QPointF(16.8, 12.4));
+    } else if (id == QLatin1String("boost")) {
+        QPainterPath bolt;
+        bolt.moveTo(11.6, 3.0);
+        bolt.lineTo(5.4, 11.0);
+        bolt.lineTo(9.7, 11.0);
+        bolt.lineTo(8.4, 17.0);
+        bolt.lineTo(14.7, 8.9);
+        bolt.lineTo(10.4, 8.9);
+        bolt.closeSubpath();
+        p.setBrush(color);
+        p.drawPath(bolt);
+        p.setBrush(Qt::NoBrush);
+    } else if (id == QLatin1String("quit")) {
+        p.drawArc(QRectF(4.6, 4.6, 10.8, 10.8), 120 * 16, 300 * 16);
+        p.drawLine(QPointF(10, 3.2), QPointF(10, 9.4));
+    } else if (id == QLatin1String("scan")) {
+        p.drawEllipse(QPointF(8.8, 8.8), 5.4, 5.4);
+        p.drawLine(QPointF(12.7, 12.7), QPointF(16.8, 16.8));
+        p.drawLine(QPointF(6.5, 8.8), QPointF(11.1, 8.8));
+        p.drawLine(QPointF(8.8, 6.5), QPointF(8.8, 11.1));
     } else if (id == QLatin1String("settings")) {
         p.drawLine(QPointF(4, 6), QPointF(16, 6));
         p.drawLine(QPointF(4, 10), QPointF(16, 10));

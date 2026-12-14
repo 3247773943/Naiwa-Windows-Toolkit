@@ -116,9 +116,11 @@ QJsonObject Config::defaults() {
     workbench.insert(QStringLiteral("background_dim"), 45);
     workbench.insert(QStringLiteral("pinned"), QString());
     workbench.insert(QStringLiteral("sidebar_collapsed"), false);
+    workbench.insert(QStringLiteral("page_animation"), true);
+    workbench.insert(QStringLiteral("mica"), false);
 
     QJsonObject ball;
-    ball.insert(QStringLiteral("enabled"), false);
+    ball.insert(QStringLiteral("enabled"), true);
     ball.insert(QStringLiteral("start_mode"), QStringLiteral("follow"));
     ball.insert(QStringLiteral("skin"), QStringLiteral("naiva"));
     ball.insert(QStringLiteral("size"), 88);
@@ -137,6 +139,9 @@ QJsonObject Config::defaults() {
     QJsonObject boost;
     boost.insert(QStringLiteral("min_interval_ms"), 800);
     boost.insert(QStringLiteral("deep_strength"), QStringLiteral("standard"));
+    boost.insert(QStringLiteral("auto_enabled"), false);
+    boost.insert(QStringLiteral("auto_threshold"), 85);
+    boost.insert(QStringLiteral("auto_cooldown_s"), 300);
 
     QJsonObject mem;
     mem.insert(QStringLiteral("alert_enabled"), true);

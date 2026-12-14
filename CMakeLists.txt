@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(NaiwaWorkbench VERSION 1.0.0.4 LANGUAGES CXX)
+project(NaiwaWorkbench VERSION 1.0.0.5 LANGUAGES CXX)
 enable_language(RC)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -27,15 +27,23 @@ qt_add_executable(NaiwaWorkbench WIN32
     src/core/clean_rules.cpp
     src/core/clean_exec.cpp
     src/core/storage_scan.cpp
+    src/core/memory_monitor.cpp
+    src/core/memory_monitor.h
     src/core/ignore_list.cpp
     src/core/update_checker.cpp
+    src/core/update_install.cpp
+    src/core/update_install.h
     src/core/campus_watch.cpp
     src/core/campus_watch.h
     src/core/clip_store.cpp
+    src/core/backup.cpp
+    src/core/backup.h
     src/core/clip_import.cpp
     src/core/clip_hotkey.cpp
     src/core/deep_boost.cpp
     src/core/service_host.cpp
+    src/core/window_effects.cpp
+    src/core/window_effects.h
     src/services/campus.cpp
     src/services/convert/format_registry.cpp
     src/services/convert/image_engine.cpp
@@ -81,6 +89,8 @@ qt_add_executable(NaiwaWorkbench WIN32
     src/ui/page_header.h
     src/ui/empty_state.cpp
     src/ui/empty_state.h
+    src/ui/sparkline.cpp
+    src/ui/sparkline.h
     src/ui/toast.cpp
     src/ui/toast.h
     src/ui/projector_guide.cpp
@@ -98,7 +108,7 @@ qt_add_executable(NaiwaWorkbench WIN32
 target_include_directories(NaiwaWorkbench PRIVATE src)
 target_link_libraries(NaiwaWorkbench PRIVATE
     Qt6::Widgets Qt6::Gui Qt6::Core Qt6::Network Qt6::Concurrent Qt6::Sql
-    psapi advapi32 shell32 user32 winmm crypt32 iphlpapi ole32
+    psapi advapi32 shell32 user32 winmm crypt32 iphlpapi ole32 dwmapi
 )
 target_compile_options(NaiwaWorkbench PRIVATE /utf-8 /W3)
 

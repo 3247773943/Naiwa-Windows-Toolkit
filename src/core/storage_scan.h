@@ -2,6 +2,7 @@
 // 提醒（Qt）：卷容量走 GetDiskFreeSpaceExW，qint64 存字节，别用 double 以免 100G 以上精度丢。
 #pragma once
 
+#include <QDateTime>
 #include <QString>
 #include <QVector>
 #include <atomic>
@@ -50,5 +51,27 @@ StorageReport analyze(const QString& root, int budgetMs = 90000, std::function<b
                       ProgressFn progress = ProgressFn(), std::atomic<qint64>* bytesScanned = nullptr);
 
 QString ownershipOf(const QString& path);
+
+struct LargeFile {
+    QString path;
+    qint64 size = 0;
+    QDateTime modified;
+};
+
+struct LargeFileReport {
+    QString root;
+    bool scanned = false;
+    bool cancelled = false;
+    bool truncated = false;
+    int permissionErrors = 0;
+    qint64 elapsedMs = 0;
+    QVector<LargeFile> files;
+};
+
+// 只读地找大文件；跳过系统还原、回收站和 WinSxS，按大小取前 limit 个。
+LargeFileReport scanLargeFiles(const QString& rootPath, qint64 minBytes = 100LL * 1024 * 1024,
+                               int limit = 50, int budgetMs = 60000,
+                               std::function<bool()> cancel = std::function<bool()>(),
+                               ProgressFn progress = ProgressFn());
 
 }  // namespace storage_scan

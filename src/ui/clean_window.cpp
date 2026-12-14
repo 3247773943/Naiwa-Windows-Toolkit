@@ -11,6 +11,8 @@
 #include "ui/brand.h"
 #include "ui/page_header.h"
 #include "ui/empty_state.h"
+#include "ui/nav_icon.h"
+#include "ui/toast.h"
 #include "core/theme.h"
 
 #include <QApplication>
@@ -36,6 +38,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStorageInfo>
 #include <QTableWidget>
 #include <QTextEdit>
 #include <QTimer>
@@ -230,6 +233,57 @@ void SegmentedBar::paintEvent(QPaintEvent* event) {
                QStringLiteral("C 盘已用 %1%").arg(percent));
 }
 
+// ---------------------------------------------------------------- 占用条形图
+
+UsageBars::UsageBars(QWidget* parent) : QWidget(parent) {
+    setMinimumHeight(108);
+    setMaximumHeight(132);
+}
+
+void UsageBars::setItems(const QVector<storage_scan::DirUsage>& items) {
+    m_items = items;
+    update();
+}
+
+void UsageBars::paintEvent(QPaintEvent* event) {
+    Q_UNUSED(event)
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (m_items.isEmpty()) {
+        p.setPen(theme::palette().faint);
+        p.drawText(rect(), Qt::AlignCenter, L("还没分析。选一个盘，点「开始分析」。"));
+        return;
+    }
+    QVector<storage_scan::DirUsage> items = m_items;
+    std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.size > b.size; });
+    if (items.size() > 8) items.resize(8);
+    const qint64 maxSize = items.isEmpty() ? 0 : items.first().size;
+    const int labelW = qMin(230, width() * 2 / 5);
+    const int sizeW = 76;
+    const int rowH = qMax(16, (height() - 8) / qMax(1, static_cast<int>(items.size())));
+    int y = 4;
+    for (const auto& item : items) {
+        const int barX = labelW + 8;
+        const int barW = qMax(20, width() - barX - sizeW - 8);
+        QFont f = font();
+        f.setPixelSize(12);
+        p.setFont(f);
+        p.setPen(theme::palette().text);
+        const QString name = QFontMetrics(f).elidedText(QDir::toNativeSeparators(item.path), Qt::ElideMiddle, labelW);
+        p.drawText(QRect(0, y, labelW, rowH), Qt::AlignVCenter | Qt::AlignLeft, name);
+        p.setPen(Qt::NoPen);
+        p.setBrush(theme::palette().surfaceAlt);
+        p.drawRoundedRect(QRectF(barX, y + rowH / 2.0 - 4, barW, 8), 4, 4);
+        const double ratio = maxSize > 0 ? static_cast<double>(item.size) / maxSize : 0.0;
+        p.setBrush(theme::palette().accent);
+        p.drawRoundedRect(QRectF(barX, y + rowH / 2.0 - 4, qMax(3.0, barW * ratio), 8), 4, 4);
+        p.setPen(theme::palette().muted);
+        p.drawText(QRect(width() - sizeW - 4, y, sizeW, rowH), Qt::AlignVCenter | Qt::AlignRight,
+                   storage_scan::humanSize(item.size));
+        y += rowH;
+    }
+}
+
 // ---------------------------------------------------------------- 主窗口
 
 CleanWindow::CleanWindow(Config* config, QWidget* parent) : QWidget(parent), m_config(config) {
@@ -238,6 +292,7 @@ CleanWindow::CleanWindow(Config* config, QWidget* parent) : QWidget(parent), m_c
     resize(980, 900);
 
     m_loadWatcher = new QFutureWatcher<CleanLoadResult>(this);
+    m_analysisWatcher = new QFutureWatcher<StorageAnalysisResult>(this);
     m_cleanWatcher = new QFutureWatcher<clean_exec::CleanReport>(this);
 
     buildUi();
@@ -255,6 +310,18 @@ CleanWindow::CleanWindow(Config* config, QWidget* parent) : QWidget(parent), m_c
         m_hasReport = true;
         applyJunk(result.junk);
         setBusy(false, QString());
+    });
+
+    connect(m_analysisWatcher, &QFutureWatcher<StorageAnalysisResult>::finished, this, [this]() {
+        const StorageAnalysisResult result = m_analysisWatcher->result();
+        if (m_analysisBar != nullptr) {
+            m_analysisBar->setRange(0, 100);
+            m_analysisBar->setValue(100);
+            m_analysisBar->hide();
+        }
+        if (m_btnAnalyze != nullptr) m_btnAnalyze->setEnabled(true);
+        if (m_btnAnalyzeCancel != nullptr) m_btnAnalyzeCancel->hide();
+        applyAnalysis(result);
     });
 
     connect(m_cleanWatcher, &QFutureWatcher<clean_exec::CleanReport>::finished, this, [this]() {
@@ -280,7 +347,7 @@ CleanWindow::CleanWindow(Config* config, QWidget* parent) : QWidget(parent), m_c
         refreshAll();
     });
 
-    // 备忘：扫描等页面真正打开再做，避免工作台一启动就翻 C 盘。
+    // 备忘：扫描只在用户点「开始扫描 C 盘」后开始，建窗口和切到本页都不会自动扫。
 }
 
 void CleanWindow::buildUi() {
@@ -355,7 +422,30 @@ void CleanWindow::buildUi() {
 
     auto* barRow = new QHBoxLayout();
     barRow->setSpacing(8);
-    m_btnRefresh = new QPushButton(L("重新扫描"), inner);
+    const QColor ctaAccent = theme::palette().accent;
+    const QColor ctaFg = theme::isDark() ? theme::palette().bg : QColor(QStringLiteral("#FFFCF5"));
+    const QString ctaDisabledBg = theme::isDark() ? QStringLiteral("#5C5231") : QStringLiteral("#E7D9B7");
+    const QString ctaDisabledFg = theme::isDark() ? QStringLiteral("#A9A18A") : QStringLiteral("#7A6B52");
+    m_btnRefresh = new QPushButton(L("开始扫描 C 盘"), inner);
+    m_btnRefresh->setObjectName(QStringLiteral("ScanCta"));
+    m_btnRefresh->setCursor(Qt::PointingHandCursor);
+    m_btnRefresh->setMinimumSize(210, 48);
+    m_btnRefresh->setIcon(makeNavIcon(QStringLiteral("scan"), ctaFg, ctaFg));
+    m_btnRefresh->setIconSize(QSize(22, 22));
+    m_btnRefresh->setToolTip(L("扫描只读，不会删除任何文件。\n点一下才会开始，工作台不会在打开页面时偷偷扫盘。"));
+    m_btnRefresh->setStyleSheet(QStringLiteral(
+        "QPushButton#ScanCta {"
+        " background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %1, stop:1 %2);"
+        " color: %3; border: 1px solid %4; border-radius: 14px;"
+        " padding: 11px 24px; font-size: 16px; font-weight: 700;"
+        "}"
+        "QPushButton#ScanCta:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %5, stop:1 %6); }"
+        "QPushButton#ScanCta:pressed { background: %7; }"
+        "QPushButton#ScanCta:disabled { background: %8; color: %9; border-color: %8; }")
+        .arg(ctaAccent.lighter(112).name(), ctaAccent.darker(112).name(), ctaFg.name(),
+             ctaAccent.lighter(132).name(), ctaAccent.lighter(118).name(),
+             ctaAccent.lighter(104).name(), ctaAccent.darker(110).name(),
+             ctaDisabledBg, ctaDisabledFg));
     m_btnDeep = new QPushButton(L("深度追查大目录"), inner);
     m_btnDeep->setToolTip(L("快扫只查已知的垃圾位置；点这个会把用户目录下认不出的大目录逐个量一遍。\n"
                             "这一步最慢（可能几十秒到几分钟），所以不在打开时自动跑。"));
@@ -385,9 +475,6 @@ void CleanWindow::buildUi() {
     m_scanBar->setFormat(L("扫描中 %p%"));
     m_scanBar->setVisible(false);
     statusRow->addWidget(m_scanBar);
-    m_btnCancel = new QPushButton(L("取消扫描"), inner);
-    m_btnCancel->setVisible(false);
-    statusRow->addWidget(m_btnCancel);
     root->addLayout(statusRow);
 
     auto* dirCard = makeCard();
@@ -407,6 +494,68 @@ void CleanWindow::buildUi() {
     m_table->setShowGrid(false);
     dirLay->addWidget(m_table);
     root->addWidget(dirCard);
+
+    auto* analysisCard = makeCard();
+    auto* analysisLay = new QVBoxLayout(analysisCard);
+    analysisLay->setContentsMargins(14, 12, 14, 12);
+    analysisLay->setSpacing(8);
+    auto* analysisTitleRow = new QHBoxLayout();
+    analysisTitleRow->setSpacing(8);
+    auto* analysisTitle = new QLabel(L("占用分析（只读）"), analysisCard);
+    analysisTitle->setStyleSheet(theme::sectionStyle());
+    analysisTitleRow->addWidget(analysisTitle);
+    auto* analysisHint = new QLabel(L("只读分析，不会删除任何文件；大文件按 100 MB 起步。"), analysisCard);
+    analysisHint->setStyleSheet(theme::style(QStringLiteral("color: {faint}; font-size: 12px;")));
+    analysisTitleRow->addWidget(analysisHint);
+    analysisTitleRow->addStretch(1);
+    m_analysisDrive = new QComboBox(analysisCard);
+    for (const QStorageInfo& storage : QStorageInfo::mountedVolumes()) {
+        if (!storage.isValid() || !storage.isReady() || storage.bytesTotal() <= 0) continue;
+        const QString root = storage.rootPath();
+        if (root.size() != 3 || root.at(1) != QLatin1Char(':')) continue;
+        m_analysisDrive->addItem(QStringLiteral("%1  %2").arg(root, storage.displayName()), root);
+    }
+    if (m_analysisDrive->count() == 0) m_analysisDrive->addItem(QStringLiteral("C:/"), QStringLiteral("C:/"));
+    const int cIndex = m_analysisDrive->findData(QStringLiteral("C:/"));
+    if (cIndex >= 0) m_analysisDrive->setCurrentIndex(cIndex);
+    analysisTitleRow->addWidget(m_analysisDrive);
+    m_btnAnalyze = new QPushButton(L("开始分析"), analysisCard);
+    m_btnAnalyze->setObjectName(QStringLiteral("Primary"));
+    m_btnAnalyze->setCursor(Qt::PointingHandCursor);
+    analysisTitleRow->addWidget(m_btnAnalyze);
+    m_btnAnalyzeCancel = new QPushButton(L("取消"), analysisCard);
+    m_btnAnalyzeCancel->hide();
+    analysisTitleRow->addWidget(m_btnAnalyzeCancel);
+    analysisLay->addLayout(analysisTitleRow);
+    auto* analysisStatusRow = new QHBoxLayout();
+    m_analysisBar = new QProgressBar(analysisCard);
+    m_analysisBar->setRange(0, 0);
+    m_analysisBar->setFixedWidth(160);
+    m_analysisBar->setTextVisible(false);
+    m_analysisBar->hide();
+    analysisStatusRow->addWidget(m_analysisBar);
+    m_analysisStatus = new QLabel(L("还没分析。选一个盘，点「开始分析」。"), analysisCard);
+    m_analysisStatus->setObjectName(QStringLiteral("Muted"));
+    m_analysisStatus->setWordWrap(true);
+    analysisStatusRow->addWidget(m_analysisStatus, 1);
+    analysisLay->addLayout(analysisStatusRow);
+    m_usageBars = new UsageBars(analysisCard);
+    analysisLay->addWidget(m_usageBars);
+    auto* largeTitle = new QLabel(L("100 MB 以上的大文件（点两下打开所在位置）"), analysisCard);
+    largeTitle->setStyleSheet(theme::style(QStringLiteral("color: {muted}; font-size: 12px; font-weight: 600;")));
+    analysisLay->addWidget(largeTitle);
+    m_largeTable = new QTableWidget(0, 3, analysisCard);
+    m_largeTable->setHorizontalHeaderLabels({L("文件"), L("大小"), L("修改时间")});
+    m_largeTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_largeTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_largeTable->verticalHeader()->setVisible(false);
+    m_largeTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_largeTable->setColumnWidth(1, 90);
+    m_largeTable->setColumnWidth(2, 150);
+    m_largeTable->setFixedHeight(180);
+    m_largeTable->setShowGrid(false);
+    analysisLay->addWidget(m_largeTable);
+    root->addWidget(analysisCard);
 
     auto* listCard = makeCard();
     auto* listLay = new QVBoxLayout(listCard);
@@ -496,14 +645,29 @@ void CleanWindow::buildUi() {
     footRow->addStretch(1);
     outer->addLayout(footRow);
 
-    connect(m_btnRefresh, &QPushButton::clicked, this, [this]() { refreshAll(); });
-    connect(m_btnDeep, &QPushButton::clicked, this, [this]() { startLoad(true); });
-    connect(m_btnCancel, &QPushButton::clicked, this, [this]() {
-        if (m_cancel) {
-            m_cancel->store(true);
+    connect(m_btnRefresh, &QPushButton::clicked, this, [this]() {
+        if (m_busy) {
+            if (m_cancel) m_cancel->store(true);
+            m_btnRefresh->setEnabled(false);
+            m_btnRefresh->setText(L("正在暂停…"));
+            m_status->setText(L("正在暂停扫描，结果可能不完整…"));
+            Toast::notify(this, QStringLiteral("正在暂停扫描，已经扫到的部分会保留。"), Toast::Info, 2200);
+            return;
         }
-        m_status->setText(L("正在取消…"));
+        Toast::notify(this, QStringLiteral("开始扫描 C 盘，扫描期间可以随时暂停。"), Toast::Info, 2200);
+        refreshAll();
     });
+    connect(m_btnAnalyze, &QPushButton::clicked, this, &CleanWindow::startAnalysis);
+    connect(m_btnAnalyzeCancel, &QPushButton::clicked, this, [this]() {
+        if (m_analysisCancel) m_analysisCancel->store(true);
+        m_analysisStatus->setText(L("正在取消分析…"));
+    });
+    connect(m_largeTable, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+        const QTableWidgetItem* item = m_largeTable->item(row, 0);
+        if (item == nullptr) return;
+        revealPath(item->data(Qt::UserRole).toString());
+    });
+    connect(m_btnDeep, &QPushButton::clicked, this, [this]() { startLoad(true); });
     connect(m_btnQuarantine, &QPushButton::clicked, this, [this]() { openQuarantine(); });
     connect(m_btnOpenDir, &QPushButton::clicked, this, [this]() { openSelectedDir(); });
     connect(m_btnCopyPath, &QPushButton::clicked, this, [this]() { copySelectedPath(); });
@@ -551,8 +715,20 @@ void CleanWindow::buildUi() {
         m_status->setText(QString(L("已按第 %1 列排序（只组内排序）")).arg(column + 1));
     });
 
-    m_advice->setPlainText(QString());
-    m_emptyHint->setText(L("还没扫描。点上面的「重新扫描」开始，绿色项默认勾选，黄色和红色需要你自己判断。"));
+    m_insight->setPlainText(QStringLiteral("还没扫描。点上面的「开始扫描 C 盘」，这里会显示容量分布和清理建议。"));
+    m_advice->setPlainText(QStringLiteral(
+        "【想进一步释放，用系统自带工具】\n"
+        "· 磁盘清理：cleanmgr /d C:\n"
+        "· 存储感知：设置 → 系统 → 存储 → 打开存储感知\n"
+        "· 休眠文件：powercfg /h off（确认不需要休眠再关）"));
+    m_legend->setText(QStringLiteral("还没扫描 · 点上面的「开始扫描 C 盘」才会开始"));
+    m_emptyHint->setTextFormat(Qt::RichText);
+    m_emptyHint->setText(QStringLiteral(
+        "<div style=\"text-align:center; line-height:150%;\">"
+        "<div style=\"font-size:18px; font-weight:600; color:%1;\">还没扫描</div>"
+        "<div style=\"margin-top:4px; font-size:12px; color:%2;\">C 盘不会自己开始扫。点上面的「开始扫描 C 盘」按钮，奶娃才开始看占用、列可清理项。</div>"
+        "<div style=\"font-size:12px; color:%2;\">扫描只读，不会删除任何文件。</div>"
+        "</div>").arg(theme::palette().text.name(), theme::palette().muted.name()));
 }
 
 QColor CleanWindow::tierColor(const QString& tier) {
@@ -584,6 +760,60 @@ void CleanWindow::refreshAll() {
     startLoad(false);
 }
 
+void CleanWindow::startAnalysis() {
+    if (m_analysisWatcher == nullptr || m_analysisWatcher->isRunning()) return;
+    const QString root = m_analysisDrive != nullptr ? m_analysisDrive->currentData().toString()
+                                                    : QStringLiteral("C:/");
+    if (root.isEmpty()) return;
+    Toast::notify(this, QStringLiteral("开始分析 %1：只读，不会删除任何文件。").arg(root), Toast::Info, 2600);
+    m_analysisCancel = std::make_shared<std::atomic_bool>(false);
+    const std::shared_ptr<std::atomic_bool> cancel = m_analysisCancel;
+    m_btnAnalyze->setEnabled(false);
+    m_btnAnalyzeCancel->show();
+    m_analysisBar->setRange(0, 0);
+    m_analysisBar->show();
+    m_usageBars->setItems({});
+    m_largeTable->setRowCount(0);
+    m_analysisStatus->setText(QString(L("正在分析 %1…只读，不会删除任何文件。")).arg(root));
+
+    m_analysisWatcher->setFuture(QtConcurrent::run([root, cancel]() {
+        StorageAnalysisResult result;
+        result.dirs = storage_scan::analyze(root, 60000, [cancel]() { return cancel->load(); });
+        if (!cancel->load()) {
+            result.large = storage_scan::scanLargeFiles(
+                root, 100LL * 1024 * 1024, 50, 60000, [cancel]() { return cancel->load(); });
+        }
+        return result;
+    }));
+}
+
+void CleanWindow::applyAnalysis(const StorageAnalysisResult& result) {
+    m_usageBars->setItems(result.dirs.topDirs);
+    m_largeTable->setRowCount(result.large.files.size());
+    for (int row = 0; row < result.large.files.size(); ++row) {
+        const storage_scan::LargeFile& file = result.large.files.at(row);
+        auto* pathItem = new QTableWidgetItem(QDir::toNativeSeparators(file.path));
+        pathItem->setData(Qt::UserRole, file.path);
+        pathItem->setToolTip(QDir::toNativeSeparators(file.path));
+        m_largeTable->setItem(row, 0, pathItem);
+        auto* sizeItem = new QTableWidgetItem(storage_scan::humanSize(file.size));
+        sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_largeTable->setItem(row, 1, sizeItem);
+        m_largeTable->setItem(row, 2, new QTableWidgetItem(file.modified.toString(QStringLiteral("yyyy-MM-dd HH:mm"))));
+    }
+    QString state = L("分析完成");
+    if (result.dirs.cancelled || result.large.cancelled) {
+        state = L("分析已取消（结果可能不完整）");
+    } else if (result.dirs.truncated || result.large.truncated) {
+        state = L("分析到时（结果只覆盖一部分）");
+    }
+    m_analysisStatus->setText(QString(L("%1：扫描 %2，找到 %3 个大文件，用时 %4 ms。"))
+                                  .arg(state, storage_scan::humanSize(result.dirs.scannedBytes))
+                                  .arg(result.large.files.size())
+                                  .arg(result.large.elapsedMs));
+}
+
+
 void CleanWindow::startLoad(bool deep) {
     if (m_busy) {
         return;
@@ -593,7 +823,7 @@ void CleanWindow::startLoad(bool deep) {
     m_deepScan = deep;
     m_scanClock.start();
     m_scanTimer->start(150);
-    setBusy(true, deep ? L("深度追查中…") : L("正在分析 C 盘…"));
+    setBusy(true, deep ? L("深度追查中…") : L("正在分析 C 盘…"), true);
     m_status->setToolTip(QString());
 
     const std::shared_ptr<std::atomic_bool> cancel = m_cancel;
@@ -679,14 +909,19 @@ void CleanWindow::updateScanProgress() {
     m_status->setToolTip(path);
 }
 
-void CleanWindow::setBusy(bool busy, const QString& label) {
+void CleanWindow::setBusy(bool busy, const QString& label, bool scanning) {
     m_busy = busy;
-    m_btnRefresh->setEnabled(!busy);
+    const bool canPause = busy && scanning;
+    m_btnRefresh->setEnabled(!busy || canPause);
+    m_btnRefresh->setText(canPause ? L("暂停扫描")
+                                  : (m_hasReport ? L("重新扫描 C 盘") : L("开始扫描 C 盘")));
+    m_btnRefresh->setToolTip(canPause
+        ? L("正在扫描，点一下暂停。已扫到的部分会保留。")
+        : L("扫描只读，不会删除任何文件。\n点一下才会开始，工作台不会在打开页面时偷偷扫盘。"));
     m_btnDeep->setEnabled(!busy);
     m_btnClean->setEnabled(!busy && !selectedItems().isEmpty());
     m_btnQuarantine->setEnabled(!busy);
     m_scanBar->setVisible(busy);
-    m_btnCancel->setVisible(busy);
     if (busy) {
         m_scanBar->setRange(0, 100);
         m_scanBar->setValue(0);
@@ -795,13 +1030,14 @@ void CleanWindow::applyJunk(const junkscan::JunkReport& report) {
                          .arg(report.redCount)
                          .arg(report.elapsedMs);
     if (report.cancelled) {
-        status = L("扫描已取消（结果可能不完整）");
+        status = L("扫描已暂停（结果可能不完整）");
     }
     m_status->setText(status);
     if (!report.error.isEmpty()) {
         m_status->setToolTip(report.error);
     }
 
+    m_btnRefresh->setText(L("重新扫描 C 盘"));
     selectGreen();
 }
 

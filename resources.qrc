@@ -1,0 +1,62 @@
+<RCC>
+    <qresource prefix="/brand">
+        <file alias="naiva-icon.png">assets/naiva-icon.png</file>
+        <file alias="naiva-background.jpg">assets/naiva-background.jpg</file>
+        <file alias="chevron-down-dark.png">assets/ui/chevron-down-dark.png</file>
+        <file alias="chevron-down-light.png">assets/ui/chevron-down-light.png</file>
+        <file alias="spin-up-dark.png">assets/ui/spin-up-dark.png</file>
+        <file alias="spin-up-light.png">assets/ui/spin-up-light.png</file>
+        <file alias="spin-down-dark.png">assets/ui/spin-down-dark.png</file>
+        <file alias="spin-down-light.png">assets/ui/spin-down-light.png</file>
+    </qresource>
+    <qresource prefix="/">
+        <file alias="cursors/normal_select.cur">assets/cursors/normal_select.cur</file>
+        <file alias="cursors/preview/normal_select.png">assets/cursors/preview/normal_select.png</file>
+        <file alias="cursors/text_select.cur">assets/cursors/text_select.cur</file>
+        <file alias="cursors/preview/text_select.png">assets/cursors/preview/text_select.png</file>
+        <file alias="cursors/link_select.cur">assets/cursors/link_select.cur</file>
+        <file alias="cursors/preview/link_select.png">assets/cursors/preview/link_select.png</file>
+        <file alias="cursors/working_in_background.cur">assets/cursors/working_in_background.cur</file>
+        <file alias="cursors/preview/working_in_background.png">assets/cursors/preview/working_in_background.png</file>
+        <file alias="cursors/vertical_resize.cur">assets/cursors/vertical_resize.cur</file>
+        <file alias="cursors/preview/vertical_resize.png">assets/cursors/preview/vertical_resize.png</file>
+        <file alias="cursors/horizontal_resize.cur">assets/cursors/horizontal_resize.cur</file>
+        <file alias="cursors/preview/horizontal_resize.png">assets/cursors/preview/horizontal_resize.png</file>
+        <file alias="cursors/diagonal_resize_nwse.cur">assets/cursors/diagonal_resize_nwse.cur</file>
+        <file alias="cursors/preview/diagonal_resize_nwse.png">assets/cursors/preview/diagonal_resize_nwse.png</file>
+        <file alias="cursors/diagonal_resize_nesw.cur">assets/cursors/diagonal_resize_nesw.cur</file>
+        <file alias="cursors/preview/diagonal_resize_nesw.png">assets/cursors/preview/diagonal_resize_nesw.png</file>
+        <file alias="cursors/move.cur">assets/cursors/move.cur</file>
+        <file alias="cursors/preview/move.png">assets/cursors/preview/move.png</file>
+        <file alias="cursors/help_select.cur">assets/cursors/help_select.cur</file>
+        <file alias="cursors/preview/help_select.png">assets/cursors/preview/help_select.png</file>
+        <file alias="cursors/unavailable.cur">assets/cursors/unavailable.cur</file>
+        <file alias="cursors/preview/unavailable.png">assets/cursors/preview/unavailable.png</file>
+        <file alias="cursors/busy.cur">assets/cursors/busy.cur</file>
+        <file alias="cursors/preview/busy.png">assets/cursors/preview/busy.png</file>
+        <file alias="cursors/alternate_select.cur">assets/cursors/alternate_select.cur</file>
+        <file alias="cursors/preview/alternate_select.png">assets/cursors/preview/alternate_select.png</file>
+        <file alias="cursors/precision_select.cur">assets/cursors/precision_select.cur</file>
+        <file alias="cursors/preview/precision_select.png">assets/cursors/preview/precision_select.png</file>
+        <file alias="cursors/handwriting.cur">assets/cursors/handwriting.cur</file>
+        <file alias="cursors/preview/handwriting.png">assets/cursors/preview/handwriting.png</file>
+        <file alias="cursors/location_select.cur">assets/cursors/location_select.cur</file>
+        <file alias="cursors/preview/location_select.png">assets/cursors/preview/location_select.png</file>
+        <file alias="cursors/person_select.cur">assets/cursors/person_select.cur</file>
+        <file alias="cursors/preview/person_select.png">assets/cursors/preview/person_select.png</file>
+    </qresource>
+    <qresource prefix="/empty">
+        <file alias="empty-convert.png">src/resources/empty/empty-convert.png</file>
+        <file alias="empty-convert@2x.png">src/resources/empty/empty-convert@2x.png</file>
+        <file alias="empty-search.png">src/resources/empty/empty-search.png</file>
+        <file alias="empty-search@2x.png">src/resources/empty/empty-search@2x.png</file>
+        <file alias="empty-projector.png">src/resources/empty/empty-projector.png</file>
+        <file alias="empty-projector@2x.png">src/resources/empty/empty-projector@2x.png</file>
+        <file alias="empty-projector-found.png">src/resources/empty/empty-projector-found.png</file>
+        <file alias="empty-projector-found@2x.png">src/resources/empty/empty-projector-found@2x.png</file>
+        <file alias="empty-clean.png">src/resources/empty/empty-clean.png</file>
+        <file alias="empty-clean@2x.png">src/resources/empty/empty-clean@2x.png</file>
+        <file alias="empty-network.png">src/resources/empty/empty-network.png</file>
+        <file alias="empty-network@2x.png">src/resources/empty/empty-network@2x.png</file>
+    </qresource>
+</RCC>

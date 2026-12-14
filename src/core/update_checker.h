@@ -2,8 +2,16 @@
 
 #include <QObject>
 #include <QString>
+#include <QVector>
 
 class QNetworkAccessManager;
+
+struct UpdateAsset {
+    QString name;
+    qint64 size = 0;
+    QString url;
+    QString digest;  // 发布页原文，通常是 sha256:...
+};
 
 struct UpdateInfo {
     bool ok = false;
@@ -12,6 +20,7 @@ struct UpdateInfo {
     QString version;  // 去掉 v 的版本号
     QString url;      // 发布页地址
     QString notes;    // 发布正文
+    QVector<UpdateAsset> assets;
     QString error;
 };
 
